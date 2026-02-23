@@ -18,6 +18,9 @@ data class Product(
     val storageLocationId: String,
     val storageLocation: String,
     val unitCost: Double,
+    val soldAtPrice: Double? = null,
+    val isSold: Boolean = false,
+    val soldAtProfit: Double? = null,
     val updatedAt: String = ""
 )
 

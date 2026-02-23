@@ -60,8 +60,13 @@ interface SpecificationRepository {
     
     // Products
     suspend fun fetchProducts(): Result<List<Product>>
+    suspend fun fetchProductsByStorageLocation(
+        storageLocationId: String,
+        status: String? = null  // null = all, "active" = only active
+    ): Result<List<Product>>
     suspend fun addProduct(product: Product): Flow<Result<String>>
     suspend fun updateProduct(product: Product): Flow<Result<Unit>>
     suspend fun deleteProduct(productId: String): Flow<Result<Unit>>
+    suspend fun queryProductsByIMEI(imei: String): Result<List<Product>>
 }
 

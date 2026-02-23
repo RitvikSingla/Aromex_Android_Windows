@@ -30,12 +30,6 @@ import com.humblecoders.aromex_android_windows.domain.model.PaymentSplit
 import com.humblecoders.aromex_android_windows.presentation.viewmodel.ExpenseViewModel
 import com.humblecoders.aromex_android_windows.ui.theme.AromexColors
 
-// Helper function for success color based on theme
-@Composable
-private fun getAromexSuccessColor(isDarkTheme: Boolean): Color {
-    return if (isDarkTheme) Color(0xFF66BB6A) else Color(0xFF4CAF50)
-}
-
 @Composable
 fun ExpenseAmountRowAndroid(
     label: String,

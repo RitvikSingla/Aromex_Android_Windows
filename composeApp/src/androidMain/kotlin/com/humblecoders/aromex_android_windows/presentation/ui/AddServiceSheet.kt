@@ -1,5 +1,6 @@
 package com.humblecoders.aromex_android_windows.presentation.ui
 
+import android.annotation.SuppressLint
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -28,13 +29,16 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.HorizontalDivider
 
 @OptIn(ExperimentalMaterial3Api::class)
+@SuppressLint("ContentDescription")
 @Composable
 fun AddServiceSheet(
     isDarkTheme: Boolean = false,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onServiceAdded: ((com.humblecoders.aromex_android_windows.domain.model.Product) -> Unit)? = null,
+    serviceToEdit: com.humblecoders.aromex_android_windows.domain.model.Product? = null
 ) {
-    var serviceName by rememberSaveable { mutableStateOf("") }
-    var price by rememberSaveable { mutableStateOf("") }
+    var serviceName by rememberSaveable { mutableStateOf(serviceToEdit?.brandName ?: "") }
+    var price by rememberSaveable { mutableStateOf(serviceToEdit?.let { String.format("%.2f", it.unitCost) } ?: "") }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -200,7 +204,36 @@ fun AddServiceSheet(
                         .weight(2f)
                         .height(50.dp),
                     onClick = {
-                        // TODO: Save service
+                        val priceValue = try {
+                            price.trim().toDouble()
+                        } catch (e: Exception) {
+                            0.0
+                        }
+                        
+                        // Create service as a Product with Service status
+                        val serviceProduct = com.humblecoders.aromex_android_windows.domain.model.Product(
+                            id = serviceToEdit?.id ?: "",
+                            brandId = "",
+                            brandName = serviceName,
+                            capacityId = "",
+                            capacity = "",
+                            capacityUnit = "",
+                            carrierId = "",
+                            carrierName = "",
+                            colorId = "",
+                            colorName = "",
+                            IMEI = "",
+                            modelId = "",
+                            modelName = "Service Item",
+                            status = "Service",
+                            storageLocationId = "",
+                            storageLocation = "",
+                            unitCost = priceValue
+                        )
+                        
+                        // Call callback if provided
+                        onServiceAdded?.invoke(serviceProduct)
+                        
                         onDismiss()
                     },
                     shape = RoundedCornerShape(10.dp),
@@ -213,7 +246,7 @@ fun AddServiceSheet(
                     Icon(Icons.Default.Add, contentDescription = null, tint = Color.White)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Add Service",
+                        text = if (serviceToEdit != null) "Update Service" else "Add Service",
                         color = Color.White,
                         fontSize = 15.sp,
                         maxLines = 1,

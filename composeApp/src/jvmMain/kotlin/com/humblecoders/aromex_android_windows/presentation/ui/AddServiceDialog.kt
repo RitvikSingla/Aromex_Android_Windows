@@ -27,10 +27,18 @@ import kotlinx.coroutines.launch
 @Composable
 fun AddServiceDialog(
     isDarkTheme: Boolean = false,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onServiceAdded: ((com.humblecoders.aromex_android_windows.domain.model.Product) -> Unit)? = null,
+    serviceToEdit: com.humblecoders.aromex_android_windows.domain.model.Product? = null
 ) {
-    var serviceName by remember { mutableStateOf("") }
-    var price by remember { mutableStateOf("") }
+    var serviceName by remember { mutableStateOf(serviceToEdit?.brandName ?: "") }
+    var price by remember { mutableStateOf(if (serviceToEdit != null) String.format("%.2f", serviceToEdit.unitCost) else "") }
+    
+    // Update fields when serviceToEdit changes
+    LaunchedEffect(serviceToEdit) {
+        serviceName = serviceToEdit?.brandName ?: ""
+        price = if (serviceToEdit != null) String.format("%.2f", serviceToEdit.unitCost) else ""
+    }
 
     val slideOffset = remember { Animatable(-1000f) }
     val alpha = remember { Animatable(0f) }
@@ -94,7 +102,7 @@ fun AddServiceDialog(
                             modifier = Modifier.size(24.dp)
                         )
                         Text(
-                            text = "Add Service",
+                            text = if (serviceToEdit != null) "Edit Service" else "Add Service",
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -244,7 +252,34 @@ fun AddServiceDialog(
                             .height(50.dp)
                             .pointerHoverIcon(PointerIcon.Hand),
                         onClick = {
-                            // TODO: Save service
+                            val priceValue = try {
+                                price.trim().toDouble()
+                            } catch (e: Exception) {
+                                0.0
+                            }
+                            
+                            // Create a Product object for the service
+                            val serviceProduct = com.humblecoders.aromex_android_windows.domain.model.Product(
+                                id = serviceToEdit?.id ?: "",
+                                brandId = serviceToEdit?.brandId ?: "",
+                                brandName = serviceName.trim(),
+                                capacityId = serviceToEdit?.capacityId ?: "",
+                                capacity = "-",
+                                capacityUnit = "",
+                                carrierId = serviceToEdit?.carrierId ?: "",
+                                carrierName = "-",
+                                colorId = serviceToEdit?.colorId ?: "",
+                                colorName = "-",
+                                IMEI = "-",
+                                modelId = serviceToEdit?.modelId ?: "",
+                                modelName = "Service Item",
+                                status = "Service",
+                                storageLocationId = serviceToEdit?.storageLocationId ?: "",
+                                storageLocation = "-",
+                                unitCost = priceValue
+                            )
+                            
+                            onServiceAdded?.invoke(serviceProduct)
                             serviceName = ""
                             price = ""
                             onDismiss()
@@ -258,7 +293,7 @@ fun AddServiceDialog(
                         Icon(Icons.Default.Add, contentDescription = null, tint = Color.White)
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Add Service",
+                            text = if (serviceToEdit != null) "Update Service" else "Add Service",
                             color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

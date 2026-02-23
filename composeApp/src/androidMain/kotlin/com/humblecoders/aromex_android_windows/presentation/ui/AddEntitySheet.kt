@@ -1,9 +1,9 @@
 package com.humblecoders.aromex_android_windows.presentation.ui
 
+import android.annotation.SuppressLint
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextAlign
 import com.humblecoders.aromex_android_windows.presentation.viewmodel.HomeViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
+@SuppressLint("ContentDescription")
 @Composable
 fun AddEntitySheet(
     onDismiss: () -> Unit,

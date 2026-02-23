@@ -99,32 +99,82 @@ object FirestoreSpecificationRepository : SpecificationRepository {
     
     override suspend fun fetchProducts(): Result<List<Product>> = withContext(Dispatchers.IO) {
         fetchCollection("Products") { doc ->
-            val data = doc.data
-            Product(
-                id = doc.id,
-                brandId = data?.get("brandId") as? String ?: "",
-                brandName = data?.get("brandName") as? String ?: "",
-                capacityId = data?.get("capacityId") as? String ?: "",
-                capacity = data?.get("capacity") as? String ?: "",
-                capacityUnit = data?.get("capacityUnit") as? String ?: "",
-                carrierId = data?.get("carrierId") as? String ?: "",
-                carrierName = data?.get("carrierName") as? String ?: "",
-                colorId = data?.get("colorId") as? String ?: "",
-                colorName = data?.get("colorName") as? String ?: "",
-                IMEI = data?.get("IMEI") as? String ?: "",
-                modelId = data?.get("modelId") as? String ?: "",
-                modelName = data?.get("modelName") as? String ?: "",
-                status = data?.get("status") as? String ?: "",
-                storageLocationId = data?.get("storageLocationId") as? String ?: "",
-                storageLocation = data?.get("storageLocation") as? String ?: "",
-                unitCost = (data?.get("unitCost") as? Number)?.toDouble() ?: 0.0,
-                updatedAt = when (val timestampValue = data?.get("updatedAt")) {
-                    is String -> timestampValue
-                    is Number -> formatTimestamp(timestampValue.toLong())
-                    else -> formatTimestamp(System.currentTimeMillis())
-                }
-            )
+            mapProductFromDocument(doc as com.google.firebase.firestore.DocumentSnapshot)
         }
+    }
+    
+    override suspend fun fetchProductsByStorageLocation(
+        storageLocationId: String,
+        status: String?
+    ): Result<List<Product>> = withContext(Dispatchers.IO) {
+        try {
+            val fs = firestore ?: return@withContext Result.failure(
+                IllegalStateException("Firestore not initialized")
+            )
+            
+            println("[FirestoreSpecificationRepository] 🔍 Querying products by storageLocationId: $storageLocationId, status: $status")
+            
+            var query = fs.collection("Products")
+                .whereEqualTo("storageLocationId", storageLocationId)
+            
+            if (status != null) {
+                query = query.whereEqualTo("status", status.lowercase())
+            }
+            
+            val snapshot = query.get().await()
+            
+            val products = mutableListOf<Product>()
+            if (!snapshot.isEmpty) {
+                snapshot.documents.forEach { document ->
+                    try {
+                        val product = mapProductFromDocument(document)
+                        products.add(product)
+                    } catch (e: Exception) {
+                        println("[FirestoreSpecificationRepository] ❌ Error parsing product document ${document.id}: ${e.message}")
+                    }
+                }
+            }
+            
+            println("[FirestoreSpecificationRepository] ✅ Found ${products.size} product(s) for storageLocationId: $storageLocationId")
+            Result.success(products)
+        } catch (e: Exception) {
+            println("[FirestoreSpecificationRepository] ❌ Error querying products by storageLocationId: ${e.message}")
+            Result.failure(e)
+        }
+    }
+    
+    /**
+     * Helper function to map a Firestore document to Product
+     */
+    private fun mapProductFromDocument(document: com.google.firebase.firestore.DocumentSnapshot): Product {
+        val data = document.data
+        return Product(
+            id = document.id,
+            brandId = data?.get("brandId") as? String ?: "",
+            brandName = data?.get("brandName") as? String ?: "",
+            capacityId = data?.get("capacityId") as? String ?: "",
+            capacity = data?.get("capacity") as? String ?: "",
+            capacityUnit = data?.get("capacityUnit") as? String ?: "",
+            carrierId = data?.get("carrierId") as? String ?: "",
+            carrierName = data?.get("carrierName") as? String ?: "",
+            colorId = data?.get("colorId") as? String ?: "",
+            colorName = data?.get("colorName") as? String ?: "",
+            IMEI = data?.get("IMEI") as? String ?: "",
+            modelId = data?.get("modelId") as? String ?: "",
+            modelName = data?.get("modelName") as? String ?: "",
+            status = data?.get("status") as? String ?: "",
+            storageLocationId = data?.get("storageLocationId") as? String ?: "",
+            storageLocation = data?.get("storageLocation") as? String ?: "",
+            unitCost = (data?.get("unitCost") as? Number)?.toDouble() ?: 0.0,
+            soldAtPrice = (data?.get("soldAtPrice") as? Number)?.toDouble(),
+            isSold = (data?.get("isSold") as? Boolean) ?: false,
+            soldAtProfit = (data?.get("soldAtProfit") as? Number)?.toDouble(),
+            updatedAt = when (val timestampValue = data?.get("updatedAt")) {
+                is String -> timestampValue
+                is Number -> formatTimestamp(timestampValue.toLong())
+                else -> formatTimestamp(System.currentTimeMillis())
+            }
+        )
     }
     
     override suspend fun getModelsByBrand(brandId: String): Result<List<Model>> = withContext(Dispatchers.IO) {
@@ -291,7 +341,7 @@ object FirestoreSpecificationRepository : SpecificationRepository {
         } else {
             product.updatedAt
         }
-        emit(addDocument("Products", mapOf(
+        val productMap = mutableMapOf<String, Any?>(
             "brandId" to product.brandId,
             "brandName" to product.brandName,
             "capacityId" to product.capacityId,
@@ -308,12 +358,16 @@ object FirestoreSpecificationRepository : SpecificationRepository {
             "storageLocationId" to product.storageLocationId,
             "storageLocation" to product.storageLocation,
             "unitCost" to product.unitCost,
+            "soldAtPrice" to product.soldAtPrice,
+            "isSold" to product.isSold,
+            "soldAtProfit" to product.soldAtProfit,
             "updatedAt" to timestamp
-        )))
+        )
+        emit(addDocument("Products", productMap))
     }
     
     override suspend fun updateProduct(product: Product): Flow<Result<Unit>> = flow {
-        emit(updateDocument("Products", product.id, mapOf(
+        val productMap = mutableMapOf<String, Any?>(
             "brandId" to product.brandId,
             "brandName" to product.brandName,
             "capacityId" to product.capacityId,
@@ -330,16 +384,56 @@ object FirestoreSpecificationRepository : SpecificationRepository {
             "storageLocationId" to product.storageLocationId,
             "storageLocation" to product.storageLocation,
             "unitCost" to product.unitCost,
+            "soldAtPrice" to product.soldAtPrice,
+            "isSold" to product.isSold,
+            "soldAtProfit" to product.soldAtProfit,
             "updatedAt" to formatTimestamp(System.currentTimeMillis())
-        )))
+        )
+        emit(updateDocument("Products", product.id, productMap))
     }
     
     override suspend fun deleteProduct(productId: String): Flow<Result<Unit>> = flow {
         emit(deleteDocument("Products", productId))
     }
     
+    override suspend fun queryProductsByIMEI(imei: String): Result<List<Product>> = withContext(Dispatchers.IO) {
+        try {
+            val fs = firestore ?: return@withContext Result.failure(
+                IllegalStateException("Firestore not initialized")
+            )
+            
+            if (imei.isBlank()) {
+                return@withContext Result.success(emptyList())
+            }
+            
+            println("[FirestoreSpecificationRepository] 🔍 Querying products by IMEI: $imei")
+            val snapshot = fs.collection("Products")
+                .whereEqualTo("IMEI", imei)
+                .get()
+                .await()
+            
+            val products = mutableListOf<Product>()
+            if (!snapshot.isEmpty) {
+                snapshot.documents.forEach { document ->
+                    try {
+                        val product = mapProductFromDocument(document)
+                        products.add(product)
+                    } catch (e: Exception) {
+                        println("[FirestoreSpecificationRepository] ❌ Error parsing product document ${document.id}: ${e.message}")
+                    }
+                }
+            }
+            
+            println("[FirestoreSpecificationRepository] ✅ Found ${products.size} product(s) with IMEI: $imei")
+            Result.success(products)
+        } catch (e: Exception) {
+            println("[FirestoreSpecificationRepository] ❌ Error querying products by IMEI: ${e.message}")
+            Result.failure(e)
+        }
+    }
+    
     // Helper functions
-    private suspend fun addDocument(collectionName: String, data: Map<String, Any>): Result<String> = withContext(Dispatchers.IO) {
+    private suspend fun addDocument(collectionName: String, data: Map<String, Any?>): Result<String> = withContext(Dispatchers.IO) {
         try {
             val fs = firestore ?: return@withContext Result.failure(
                 IllegalStateException("Firestore not initialized")
@@ -355,7 +449,7 @@ object FirestoreSpecificationRepository : SpecificationRepository {
         }
     }
     
-    private suspend fun updateDocument(collectionName: String, documentId: String, data: Map<String, Any>): Result<Unit> = withContext(Dispatchers.IO) {
+    private suspend fun updateDocument(collectionName: String, documentId: String, data: Map<String, Any?>): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val fs = firestore ?: return@withContext Result.failure(
                 IllegalStateException("Firestore not initialized")

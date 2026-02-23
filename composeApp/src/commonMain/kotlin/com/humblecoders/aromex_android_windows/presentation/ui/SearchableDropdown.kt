@@ -63,7 +63,7 @@ fun <T> SearchableDropdownField(
     items: List<T>,
     selectedItem: T?,
     onItemSelected: (T) -> Unit,
-    onAddNew: (String, (T) -> Unit) -> Unit,
+    onAddNew: ((String, (T) -> Unit) -> Unit)? = null,
     modifier: Modifier = Modifier,
     rootPosition: Offset = Offset.Zero,
     isDarkTheme: Boolean = false,
@@ -76,6 +76,7 @@ fun <T> SearchableDropdownField(
     getItemId: (T) -> String,
     getItemType: ((T) -> EntityType?)? = null,
     showRolePill: Boolean = true,
+    getItemBalance: ((T) -> Double?)? = null,
     fieldHeight: Dp = 60.dp,
     onSearchQueryChange: ((String) -> Unit)? = null,
     onExpandedChange: ((Boolean) -> Unit)? = null,
@@ -83,7 +84,8 @@ fun <T> SearchableDropdownField(
     focusRequester: FocusRequester? = null,
     externalExpanded: Boolean? = null,
     isLoading: Boolean = false,
-    onEditItem: ((T) -> Unit)? = null
+    onEditItem: ((T) -> Unit)? = null,
+    emptyStateMessage: String? = null
 ) {
     // Internal state management
     var searchQuery by remember { mutableStateOf("") }
@@ -97,8 +99,9 @@ fun <T> SearchableDropdownField(
     var previousSelectedItemName by remember { mutableStateOf<String?>(null) }
     
     // Sync searchQuery with selectedItem when it changes externally
-    LaunchedEffect(selectedItem) {
-        if (selectedItem != null) {
+    // Don't update if dropdown is expanded (user is searching)
+    LaunchedEffect(selectedItem, expanded) {
+        if (selectedItem != null && !expanded) {
             val selectedId = getItemId(selectedItem)
             val selectedName = getItemDisplayName(selectedItem)
             
@@ -118,10 +121,15 @@ fun <T> SearchableDropdownField(
             // Update tracking variables
             previousSelectedItemId = selectedId
             previousSelectedItemName = selectedName
-        } else {
+        } else if (selectedItem == null) {
             // Reset tracking when nothing is selected
             previousSelectedItemId = null
             previousSelectedItemName = null
+            // Also clear searchQuery when selectedItem becomes null (unless dropdown is expanded)
+            if (!expanded) {
+                searchQuery = ""
+                onSearchQueryChange?.invoke("")
+            }
         }
     }
     
@@ -132,13 +140,19 @@ fun <T> SearchableDropdownField(
     var actualFieldHeight by remember { mutableStateOf(fieldHeight) }
     
     // Display value logic
-    // Show searchQuery if user is typing (it differs from selected item), otherwise show selected item
+    // When dropdown is expanded, show searchQuery (which should be empty when opened)
+    // When dropdown is closed and item is selected, show selected item name
     val selected = selectedItem // Store in local variable for smart cast
     val selectedName = if (selected != null) getItemDisplayName(selected) else ""
-    val displayValue = if (selected != null && searchQuery == selectedName) {
+    val displayValue = if (expanded) {
+        // When expanded, always show searchQuery (allows user to type fresh)
+        searchQuery
+    } else if (selected != null) {
+        // When closed and item is selected, show selected name
         selectedName
     } else {
-        searchQuery
+        // When closed and nothing is selected, show empty (searchQuery should be empty too)
+        ""
     }
     
     Column(modifier = modifier) {
@@ -207,6 +221,9 @@ fun <T> SearchableDropdownField(
                     .onFocusChanged { focusState ->
                         // Open dropdown when field gains focus (clicked)
                         if (enabled && focusState.isFocused && !expanded) {
+                            // Clear search query when opening dropdown to allow fresh search
+                            searchQuery = ""
+                            onSearchQueryChange?.invoke("")
                             if (externalExpanded == null) {
                                 internalExpanded = true
                             }
@@ -216,8 +233,8 @@ fun <T> SearchableDropdownField(
                 singleLine = true,
                 textStyle = LocalTextStyle.current.copy(fontSize = 14.sp),
                 shape = RoundedCornerShape(10.dp),
-                // Use leadingIcon as spacer when selected and showRolePill is true
-                leadingIcon = if (selected != null && showRolePill && getItemType != null) {
+                // Use leadingIcon as spacer when selected and (showRolePill is true or balance is shown)
+                leadingIcon = if (selected != null && ((showRolePill && getItemType != null) || (!showRolePill && getItemBalance != null))) {
                     {
                         Box(modifier = Modifier.width(105.dp))
                     }
@@ -258,58 +275,91 @@ fun <T> SearchableDropdownField(
                     focusedTextColor = if (isDarkTheme) Color.White else Color.Black,
                     unfocusedTextColor = if (isDarkTheme) Color.White else Color.Black,
                     focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    cursorColor = if (isDarkTheme) Color.White else Color.Black
                 )
             )
             
-            // Overlay content matching dropdown layout exactly - only show when item is selected AND we need role pill
-            if (selected != null && showRolePill && getItemType != null) {
-                val itemType = getItemType(selected)
-                if (itemType != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .align(Alignment.Center)
-                            .padding(start = 16.dp, end = 48.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        // Role pill
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = when (itemType) {
-                                EntityType.CUSTOMER -> Color(0xFF2196F3).copy(alpha = 0.2f)
-                                EntityType.SUPPLIER -> Color(0xFF4CAF50).copy(alpha = 0.2f)
-                                EntityType.MIDDLEMAN -> Color(0xFFFF9800).copy(alpha = 0.2f)
-                            },
-                            modifier = Modifier
-                                .width(85.dp)
-                                .height(24.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center
+            // Overlay content matching dropdown layout exactly - only show when item is selected
+            if (selected != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.Center)
+                        .padding(start = 16.dp, end = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Role pill - only show if showRolePill is true
+                    if (showRolePill && getItemType != null) {
+                        val itemType = getItemType(selected)
+                        if (itemType != null) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = when (itemType) {
+                                    EntityType.CUSTOMER -> Color(0xFF2196F3).copy(alpha = 0.2f)
+                                    EntityType.SUPPLIER -> Color(0xFF4CAF50).copy(alpha = 0.2f)
+                                    EntityType.MIDDLEMAN -> Color(0xFFFF9800).copy(alpha = 0.2f)
+                                },
+                                modifier = Modifier
+                                    .width(85.dp)
+                                    .height(24.dp)
                             ) {
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = when (itemType) {
+                                            EntityType.CUSTOMER -> "Customer"
+                                            EntityType.SUPPLIER -> "Supplier"
+                                            EntityType.MIDDLEMAN -> "Middleman"
+                                        },
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = when (itemType) {
+                                            EntityType.CUSTOMER -> Color(0xFF1976D2)
+                                            EntityType.SUPPLIER -> Color(0xFF388E3C)
+                                            EntityType.MIDDLEMAN -> Color(0xFFF57C00)
+                                        },
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    // Name and Balance - show vertically if showRolePill is false and getItemBalance is provided
+                    if (!showRolePill && getItemBalance != null) {
+                        val balance = getItemBalance(selected)
+                        Column(
+                            modifier = Modifier.weight(1f, fill = false),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            // Item name (bold, above)
+                            Text(
+                                text = getItemDisplayName(selected),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isDarkTheme) Color.White else Color.Black,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            // Balance (below)
+                            if (balance != null) {
                                 Text(
-                                    text = when (itemType) {
-                                        EntityType.CUSTOMER -> "Customer"
-                                        EntityType.SUPPLIER -> "Supplier"
-                                        EntityType.MIDDLEMAN -> "Middleman"
-                                    },
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = when (itemType) {
-                                        EntityType.CUSTOMER -> Color(0xFF1976D2)
-                                        EntityType.SUPPLIER -> Color(0xFF388E3C)
-                                        EntityType.MIDDLEMAN -> Color(0xFFF57C00)
-                                    },
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    text = "$${String.format("%.2f", balance)}",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Normal,
+                                    color = if (isDarkTheme) Color.White.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
-                        // Item name text
+                    } else {
+                        // Item name text (normal layout when pill is shown)
                         Text(
                             text = getItemDisplayName(selected),
                             fontSize = 14.sp,
@@ -361,15 +411,17 @@ fun <T> SearchableDropdownField(
             }
             onExpandedChange?.invoke(isExpanded)
         },
-        onAddNew = { query, selectItem ->
-            onAddNew(query) { newItem ->
-                selectItem(newItem)
-                onItemSelected(newItem)
+        onAddNew = onAddNew?.let { parentCb ->
+            { query, selectItem ->
+                parentCb(query) { newItem ->
+                    selectItem(newItem)
+                    onItemSelected(newItem)
+                }
+                if (externalExpanded == null) {
+                    internalExpanded = false
+                }
+                onExpandedChange?.invoke(false)
             }
-            if (externalExpanded == null) {
-                internalExpanded = false
-            }
-            onExpandedChange?.invoke(false)
         },
         fieldPosition = fieldPosition,
         fieldHeight = actualFieldHeight,
@@ -383,7 +435,8 @@ fun <T> SearchableDropdownField(
         getItemId = getItemId,
         getItemType = getItemType,
         showRolePill = showRolePill,
-        onEditItem = onEditItem
+        onEditItem = onEditItem,
+        emptyStateMessage = emptyStateMessage
     )
 }
 
@@ -400,7 +453,7 @@ fun <T> SearchableDropdown(
     onItemSelected: (T) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onExpandedChange: (Boolean) -> Unit,
-    onAddNew: (String, (T) -> Unit) -> Unit,
+    onAddNew: ((String, (T) -> Unit) -> Unit)? = null,
     fieldPosition: Offset,
     fieldHeight: Dp,
     fieldWidth: Dp,
@@ -413,7 +466,9 @@ fun <T> SearchableDropdown(
     getItemId: (T) -> String,
     getItemType: ((T) -> EntityType?)? = null,
     showRolePill: Boolean = true,
-    onEditItem: ((T) -> Unit)? = null
+    getItemBalance: ((T) -> Double?)? = null,
+    onEditItem: ((T) -> Unit)? = null,
+    emptyStateMessage: String? = null
 ) {
     // Sort items: filtered type first, then others alphabetically
     val sortedItems = remember(items, typeFilter, getItemType) {
@@ -507,7 +562,7 @@ fun <T> SearchableDropdown(
                 elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
             ) {
                 if (filteredItems.isEmpty()) {
-                    if (searchQuery.isNotBlank() && !hasExactMatch) {
+                    if (searchQuery.isNotBlank() && !hasExactMatch && onAddNew != null) {
                         // Show "Add New" button when search query doesn't exactly match any item
                         Box(
                             modifier = Modifier
@@ -516,7 +571,7 @@ fun <T> SearchableDropdown(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null
                                 ) {
-                                    onAddNew(searchQuery) { newItem ->
+                                    onAddNew?.invoke(searchQuery) { newItem ->
                                         onItemSelected(newItem)
                                         onSearchQueryChange(getItemDisplayName(newItem))
                                     }
@@ -565,19 +620,19 @@ fun <T> SearchableDropdown(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "No items found",
+                                text = emptyStateMessage ?: "No items found",
                                 fontSize = 14.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        // Show "Add New" button at the top if no exact match
-                        if (!hasExactMatch && searchQuery.isNotBlank()) {
-                            item {
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            // Show "Add New" button at the top if no exact match and onAddNew is provided
+                            if (!hasExactMatch && searchQuery.isNotBlank() && onAddNew != null) {
+                                item {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -585,7 +640,7 @@ fun <T> SearchableDropdown(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null
                                         ) {
-                                            onAddNew(searchQuery) { newItem ->
+                                            onAddNew?.invoke(searchQuery) { newItem ->
                                                 onItemSelected(newItem)
                                                 onSearchQueryChange(getItemDisplayName(newItem))
                                             }
@@ -689,15 +744,45 @@ fun <T> SearchableDropdown(
                                             }
                                         }
                                     }
-                                    // Item name
-                                    Text(
-                                        text = getItemDisplayName(item),
-                                        fontSize = 14.sp,
-                                        color = if (isDarkTheme) Color.White else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
+                                    // Name and Balance - show vertically if showRolePill is false and getItemBalance is provided
+                                    if (!showRolePill && getItemBalance != null) {
+                                        val balance = getItemBalance(item)
+                                        Column(
+                                            modifier = Modifier.weight(1f, fill = false),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            // Item name (bold, above)
+                                            Text(
+                                                text = getItemDisplayName(item),
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isDarkTheme) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            // Balance (below)
+                                            if (balance != null) {
+                                                Text(
+                                                    text = "$${String.format("%.2f", balance)}",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Normal,
+                                                    color = if (isDarkTheme) Color.White.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        // Item name (normal layout when pill is shown)
+                                        Text(
+                                            text = getItemDisplayName(item),
+                                            fontSize = 14.sp,
+                                            color = if (isDarkTheme) Color.White else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                    }
                                     // Tick icon for selected item with circle
                                     if (selectedItem != null && getItemId(selectedItem) == getItemId(item)) {
                                         Box(

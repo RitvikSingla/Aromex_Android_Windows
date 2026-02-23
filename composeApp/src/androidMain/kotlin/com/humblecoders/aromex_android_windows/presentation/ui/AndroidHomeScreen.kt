@@ -1,10 +1,8 @@
 package com.humblecoders.aromex_android_windows.presentation.ui
 
 import android.R.attr.maxHeight
+import android.annotation.SuppressLint
 import android.os.Build
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import androidx.annotation.RequiresApi
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.animation.AnimatedVisibility
@@ -14,13 +12,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -64,15 +57,16 @@ import com.humblecoders.aromex_android_windows.domain.model.EntityType
 import com.humblecoders.aromex_android_windows.presentation.viewmodel.ExpenseViewModel
 import com.humblecoders.aromex_android_windows.presentation.viewmodel.ProfilesViewModel
 import com.humblecoders.aromex_android_windows.presentation.viewmodel.PurchaseViewModel
+import com.humblecoders.aromex_android_windows.presentation.viewmodel.SalesViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.time.delay
 
 @RequiresApi(Build.VERSION_CODES.O)
 @Composable
 fun AndroidHomeScreen(
     viewModel: HomeViewModel,
     purchaseViewModel: PurchaseViewModel,
+    salesViewModel: SalesViewModel,
     profilesViewModel: ProfilesViewModel,
     expenseViewModel: ExpenseViewModel,
     onNavigate: (String) -> Unit = {}
@@ -80,12 +74,21 @@ fun AndroidHomeScreen(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var currentScreen by remember { mutableStateOf("Home") }
+    var showingBillScreen by remember { mutableStateOf(false) }
+    var billPurchaseId by remember { mutableStateOf<String?>(null) }
     val showAddEntitySheet by viewModel.showAddEntitySheet.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val error by viewModel.error.collectAsState()
     val isSavingEntity by viewModel.isSavingEntity.collectAsState()
     val lastSavedType by viewModel.lastSavedEntityType.collectAsState()
     val showEntitySuccess by viewModel.showEntitySuccess.collectAsState()
+    
+    // Get BillRepository
+    val context = LocalContext.current
+    val billRepository = remember {
+        val firestore = com.humblecoders.aromex_android_windows.data.firebase.FirebaseInitializer.getFirestore()
+        com.humblecoders.aromex_android_windows.data.repository.FirestoreBillRepository(firestore)
+    }
 
     LaunchedEffect(showEntitySuccess) {
         if (showEntitySuccess) {
@@ -108,10 +111,58 @@ fun AndroidHomeScreen(
         }
     ) {
         // Show different screens based on selection
-        when (currentScreen) {
-            "Purchase" -> {
+        when {
+            showingBillScreen && billPurchaseId != null -> {
+                // Use key to force complete recomposition when purchaseId changes
+                key(billPurchaseId) {
+                    AndroidBillScreen(
+                        purchaseId = billPurchaseId!!,
+                        isSale = false,
+                        onClose = {
+                            showingBillScreen = false
+                            billPurchaseId = null
+                            currentScreen = "Purchase"
+                        },
+                        billRepository = billRepository,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background)
+                            .windowInsetsPadding(WindowInsets.systemBars)
+                    )
+                }
+            }
+            currentScreen == "Purchase" -> {
                 AndroidPurchaseScreen(
                     viewModel = purchaseViewModel,
+                    homeViewModel = viewModel,
+                    onMenuClick = { scope.launch { drawerState.open() } },
+                    onPaymentConfirmed = { purchaseId ->
+                        // After short delay, show bill screen
+                        scope.launch {
+                            kotlinx.coroutines.delay(500) // 0.5 second delay
+                            
+                            // Reset bill screen state before showing new bill
+                            showingBillScreen = false
+                            billPurchaseId = null
+                            
+                            // Small delay to ensure state is cleared
+                            kotlinx.coroutines.delay(50)
+                            
+                            // Now set new purchase ID and show screen
+                            billPurchaseId = purchaseId
+                            showingBillScreen = true
+                            
+                            println("[AndroidHomeScreen] 🔄 Showing bill screen for purchaseId: $purchaseId")
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.systemBars)
+                )
+            }
+            currentScreen == "Sales" -> {
+                AndroidSalesScreen(
+                    viewModel = salesViewModel,
                     homeViewModel = viewModel,
                     onMenuClick = { scope.launch { drawerState.open() } },
                     modifier = Modifier
@@ -119,7 +170,7 @@ fun AndroidHomeScreen(
                         .windowInsetsPadding(WindowInsets.systemBars)
                 )
             }
-            "Profiles" -> {
+            currentScreen == "Profiles" -> {
                 AndroidProfilesScreen(
                     viewModel = profilesViewModel,
                     onMenuClick = { scope.launch { drawerState.open() } },
@@ -244,7 +295,7 @@ fun DrawerContent(
         "Home" to Icons.Default.Home,
         "Transactions" to Icons.Default.SwapHoriz,
         "Purchase" to Icons.Default.ShoppingCart,
-        "Sales" to Icons.Default.TrendingUp,
+        "Sales" to Icons.AutoMirrored.Filled.TrendingUp,
         "Profiles" to Icons.Default.People,
         "Inventory" to Icons.Default.Inventory,
         "Balance Report" to Icons.Default.Assessment,
@@ -297,7 +348,7 @@ fun DrawerContent(
             overflow = TextOverflow.Ellipsis
         )
 
-        Divider(color = Color.White.copy(alpha = 0.3f))
+        HorizontalDivider(color = Color.White.copy(alpha = 0.3f))
 
         Spacer(modifier = Modifier.height(16.dp))
 
@@ -578,6 +629,7 @@ fun AccountBalancesCard(
     }
 }
 
+@SuppressLint("DefaultLocale")
 @Composable
 fun BalanceItem(
     label: String,
@@ -784,6 +836,7 @@ fun DebtOverviewCard(
     }
 }
 
+@SuppressLint("DefaultLocale")
 @Composable
 fun DebtItem(
     label: String,
@@ -958,6 +1011,7 @@ fun QuickActionButton(
     }
 }
 
+@SuppressLint("DefaultLocale")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditBalanceBottomSheet(
@@ -1089,7 +1143,7 @@ fun EditBalanceBottomSheet(
     val iconTintColor = if (isDarkTheme) {
         Color.White.copy(alpha = 0.9f)
     } else {
-        AromexColors.TextDark
+        AromexColors.TextDark()
     }
     // ================= iOS ANIMATION WRAPPER =================
     AnimatedVisibility(
@@ -1189,7 +1243,7 @@ fun EditBalanceBottomSheet(
                     }
                 }
 
-                Divider()
+                HorizontalDivider()
 
                 // Current Amount Section
                 Column(modifier = Modifier.fillMaxWidth(),
@@ -1218,7 +1272,7 @@ fun EditBalanceBottomSheet(
                             text = "$${String.format("%.2f", currentAmount)}",
                             fontSize = 22.sp, // ⬆️ slightly larger
                             fontWeight = FontWeight.Bold,
-                            color = if (isDarkTheme) Color.White else AromexColors.TextDark
+                            color = if (isDarkTheme) Color.White else AromexColors.TextDark()
                         )
                     }
                 }
@@ -1306,9 +1360,9 @@ fun EditBalanceBottomSheet(
 
                 // Action Buttons
                 val primaryButtonBg = if (isDarkTheme) {
-                    AromexColors.ButtonBlue.copy(alpha = 0.9f) // slightly softened in dark mode
+                    AromexColors.ButtonBlue().copy(alpha = 0.9f) // slightly softened in dark mode
                 } else {
-                    AromexColors.ButtonBlue
+                    AromexColors.ButtonBlue()
                 }
 
                 val primaryButtonContent = Color.White

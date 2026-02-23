@@ -15,13 +15,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import com.humblecoders.aromex_android_windows.ui.theme.AromexColors
 
 /**
@@ -37,13 +41,23 @@ fun EditItemDialog(
     onDismiss: () -> Unit,
     onSave: (String) -> Unit
 ) {
-    var editedValue by remember { mutableStateOf(currentValue) }
+    var editedValue by remember { 
+        mutableStateOf(
+            TextFieldValue(
+                text = currentValue,
+                selection = TextRange(currentValue.length)
+            )
+        )
+    }
     val focusRequester = remember { FocusRequester() }
     
-    // Select all text when dialog opens
-    LaunchedEffect(Unit) {
+    // Focus field and position cursor at end when dialog opens
+    LaunchedEffect(currentValue) {
         focusRequester.requestFocus()
-        editedValue = currentValue
+        editedValue = TextFieldValue(
+            text = currentValue,
+            selection = TextRange(currentValue.length)
+        )
     }
     
     Dialog(onDismissRequest = onDismiss) {
@@ -108,8 +122,8 @@ fun EditItemDialog(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(
                         onDone = {
-                            if (editedValue.isNotBlank()) {
-                                onSave(editedValue.trim())
+                            if (editedValue.text.isNotBlank()) {
+                                onSave(editedValue.text.trim())
                                 onDismiss()
                             }
                         }
@@ -122,7 +136,8 @@ fun EditItemDialog(
                         focusedTextColor = if (isDarkTheme) Color.White else Color.Black,
                         unfocusedTextColor = if (isDarkTheme) Color.White else Color.Black,
                         focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        cursorColor = if (isDarkTheme) Color.White else Color.Black
                     )
                 )
                 
@@ -136,7 +151,8 @@ fun EditItemDialog(
                         onClick = onDismiss,
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp),
+                            .height(44.dp)
+                            .pointerHoverIcon(PointerIcon.Hand),
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = if (isDarkTheme) Color.White else MaterialTheme.colorScheme.onSurface
@@ -152,16 +168,17 @@ fun EditItemDialog(
                     // Save button
                     Button(
                         onClick = {
-                            if (editedValue.isNotBlank()) {
-                                onSave(editedValue.trim())
+                            if (editedValue.text.isNotBlank()) {
+                                onSave(editedValue.text.trim())
                                 onDismiss()
                             }
                         },
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp),
+                            .height(44.dp)
+                            .pointerHoverIcon(PointerIcon.Hand),
                         shape = RoundedCornerShape(10.dp),
-                        enabled = editedValue.isNotBlank() && editedValue.trim() != currentValue,
+                        enabled = editedValue.text.isNotBlank() && editedValue.text.trim() != currentValue,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color(0xFF2F80ED),
                             disabledContainerColor = Color(0xFFCCCCCC)

@@ -1,6 +1,5 @@
 package com.humblecoders.aromex_android_windows.presentation.ui
 
-import androidx.compose.animation.*
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -16,6 +15,7 @@ import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +36,7 @@ import androidx.compose.ui.window.Dialog
 import com.humblecoders.aromex_android_windows.presentation.viewmodel.HomeViewModel
 import com.humblecoders.aromex_android_windows.presentation.viewmodel.ProfilesViewModel
 import com.humblecoders.aromex_android_windows.presentation.viewmodel.PurchaseViewModel
+import com.humblecoders.aromex_android_windows.presentation.viewmodel.SalesViewModel
 import com.humblecoders.aromex_android_windows.domain.model.EntityType
 import com.humblecoders.aromex_android_windows.ui.theme.AromexColors
 import androidx.compose.material3.MaterialTheme
@@ -57,14 +58,19 @@ private fun getAromexSuccessContainerColor(isDarkTheme: Boolean): Color {
 fun WindowsHomeScreen(
     viewModel: HomeViewModel,
     purchaseViewModel: PurchaseViewModel,
+    salesViewModel: SalesViewModel,
     profilesViewModel: ProfilesViewModel,
     expenseViewModel: com.humblecoders.aromex_android_windows.presentation.viewmodel.ExpenseViewModel,
+    billRepository: com.humblecoders.aromex_android_windows.data.repository.BillRepository,
     onNavigate: (String) -> Unit = {},
     isDarkTheme: Boolean = false,
     onThemeToggle: () -> Unit = {}
 ) {
     var sidebarExpanded by remember { mutableStateOf(true) }
     var currentScreen by remember { mutableStateOf("Home") }
+    var billPurchaseId by remember { mutableStateOf<String?>(null) }
+    var showingBillScreen by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val showAddEntityDialog by viewModel.showAddEntitySheet.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val error by viewModel.error.collectAsState()
@@ -90,10 +96,57 @@ fun WindowsHomeScreen(
         )
 
         // Main Content - Show different screens based on selection
-        when (currentScreen) {
-            "Purchase" -> {
+        when {
+            showingBillScreen && billPurchaseId != null -> {
+                // Use key to force complete recomposition when purchaseId changes
+                key(billPurchaseId) {
+                    WindowsBillScreen(
+                        purchaseId = billPurchaseId!!,
+                        isSale = false,
+                        onClose = {
+                            showingBillScreen = false
+                            billPurchaseId = null
+                            currentScreen = "Purchase"
+                        },
+                        billRepository = billRepository,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background)
+                    )
+                }
+            }
+            currentScreen == "Purchase" -> {
                 WindowsPurchaseScreen(
                     viewModel = purchaseViewModel,
+                    homeViewModel = viewModel,
+                    isDarkTheme = isDarkTheme,
+                    onPaymentConfirmed = { purchaseId ->
+                        // After short delay, show bill screen
+                        scope.launch {
+                            kotlinx.coroutines.delay(500) // 0.5 second delay
+                            
+                            // Reset bill screen state before showing new bill
+                            showingBillScreen = false
+                            billPurchaseId = null
+                            
+                            // Small delay to ensure state is cleared
+                            kotlinx.coroutines.delay(50)
+                            
+                            // Now set new purchase ID and show screen
+                            billPurchaseId = purchaseId
+                            showingBillScreen = true
+                            
+                            println("[WindowsHomeScreen] 🔄 Showing bill screen for purchaseId: $purchaseId")
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                )
+            }
+            currentScreen == "Sales" -> {
+                WindowsSalesScreen(
+                    viewModel = salesViewModel,
                     homeViewModel = viewModel,
                     isDarkTheme = isDarkTheme,
                     modifier = Modifier
@@ -101,7 +154,7 @@ fun WindowsHomeScreen(
                         .background(MaterialTheme.colorScheme.background)
                 )
             }
-            "Profiles" -> {
+            currentScreen == "Profiles" -> {
                 WindowsProfilesScreen(
                     viewModel = profilesViewModel,
                     isDarkTheme = isDarkTheme,

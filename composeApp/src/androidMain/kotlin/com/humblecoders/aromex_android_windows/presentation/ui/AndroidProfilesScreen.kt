@@ -1,5 +1,6 @@
 package com.humblecoders.aromex_android_windows.presentation.ui
 
+import android.annotation.SuppressLint
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,6 +29,7 @@ import com.humblecoders.aromex_android_windows.ui.theme.AromexColors
 import java.text.NumberFormat
 import java.util.Locale
 
+@SuppressLint("ContentDescription")
 @Composable
 fun AndroidProfilesScreen(
     viewModel: ProfilesViewModel,

@@ -13,9 +13,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowDropUp
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,20 +34,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.humblecoders.aromex_android_windows.ui.theme.AromexColors
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.collectAsState
 import com.humblecoders.aromex_android_windows.presentation.viewmodel.SpecificationViewModel
-import androidx.compose.ui.window.Dialog
-import androidx.compose.animation.*
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
-
-// Helper function for success color based on theme
-@Composable
-private fun getAromexSuccessColor(isDarkTheme: Boolean): Color {
-    return if (isDarkTheme) Color(0xFF66BB6A) else Color(0xFF4CAF50)
-}
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.CoroutineScope
+import androidx.compose.ui.text.style.TextOverflow as TextOverflowCompose
+import androidx.compose.ui.focus.FocusState
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.zIndex
 
 // Simple data class for dropdown items
 data class DropdownItem(
@@ -54,12 +54,15 @@ data class DropdownItem(
     val name: String
 )
 
+@SuppressLint("DefaultLocale")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddProductSheet(
     isDarkTheme: Boolean = false,
     specificationViewModel: SpecificationViewModel,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onProductAdded: ((com.humblecoders.aromex_android_windows.domain.model.Product) -> Unit)? = null,
+    productToEdit: com.humblecoders.aromex_android_windows.domain.model.Product? = null
 ) {
     // Dropdown state variables
     var selectedBrand by remember { mutableStateOf<DropdownItem?>(null) }
@@ -70,9 +73,19 @@ fun AddProductSheet(
     var selectedStatus by remember { mutableStateOf<DropdownItem?>(null) }
     var selectedStorageLocation by remember { mutableStateOf<DropdownItem?>(null) }
     var selectedCapacityUnit by remember { mutableStateOf("GB") }
+    var selectedIMEI by remember { mutableStateOf<DropdownItem?>(null) }
+    
+    // Track IMEIs added during this session
+    var addedIMEIs by remember { mutableStateOf<List<DropdownItem>>(emptyList()) }
+    
+    // IMEI check state
+    var imeiCheckLoading by remember { mutableStateOf(false) }
+    var imeiCheckResult by remember { mutableStateOf<String?>(null) } // "present", "not_present", or null
+    
+    // Coroutine scope for IMEI check
+    val coroutineScope = rememberCoroutineScope()
     
     // Text field state variables
-    var imeiText by remember { mutableStateOf("") }
     var unitCostText by remember { mutableStateOf("") }
     
     // Loading and error states
@@ -102,6 +115,7 @@ fun AddProductSheet(
             fetchTriggered = true
             fieldsReset = false
             specificationViewModel.fetchAllSpecifications()
+            specificationViewModel.fetchProducts()
         }
     }
     
@@ -112,32 +126,67 @@ fun AddProductSheet(
     val isColorLoading = colorsLoading
     val isStorageLocationLoading = storageLocationsLoading
     
-    // Reset all fields when sheet opens (only after initial data is loaded, not after subsequent operations)
-    LaunchedEffect(isLoading) {
+    // Status dropdown options - defined early so it can be used in LaunchedEffect
+    val statusOptions = listOf(
+        DropdownItem("active", "Active"),
+        DropdownItem("inactive", "Inactive")
+    )
+    
+    // Initialize fields when editing or reset when adding new
+    LaunchedEffect(productToEdit, isLoading) {
         if (!isLoading && fetchTriggered && !fieldsReset) {
-            println("[AddProductSheet] 🚀 Add Product Sheet opened - resetting all fields")
-            // Reset all dropdown selections
-            selectedBrand = null
-            selectedModel = null
-            selectedCapacity = null
-            selectedCarrier = null
-            selectedColor = null
-            selectedStatus = null
-            selectedStorageLocation = null
-            selectedCapacityUnit = "GB"
+            if (productToEdit != null) {
+                // Editing mode: populate fields from productToEdit
+                println("[AddProductSheet] ✏️ Editing product - populating fields")
+                val brandsState = specificationViewModel.brands.value
+                val capacitiesState = specificationViewModel.capacities.value
+                val carriersState = specificationViewModel.carriers.value
+                val colorsState = specificationViewModel.colors.value
+                val storageLocationsState = specificationViewModel.storageLocations.value
+                
+                selectedBrand = brandsState.find { it.id == productToEdit.brandId }?.let { DropdownItem(it.id, it.brandName) }
+                selectedCapacity = capacitiesState.find { it.id == productToEdit.capacityId }?.let { DropdownItem(it.id, it.capacity) }
+                selectedCarrier = carriersState.find { it.id == productToEdit.carrierId }?.let { DropdownItem(it.id, it.carrierName) }
+                selectedColor = colorsState.find { it.id == productToEdit.colorId }?.let { DropdownItem(it.id, it.colorName) }
+                selectedStorageLocation = storageLocationsState.find { it.id == productToEdit.storageLocationId }?.let { DropdownItem(it.id, it.storageLocation) }
+                selectedStatus = statusOptions.find { it.name.equals(productToEdit.status, ignoreCase = true) }
+                selectedCapacityUnit = productToEdit.capacityUnit
+                
+                // Set IMEI - when editing, only one IMEI
+                if (productToEdit.IMEI.isNotBlank()) {
+                    val imeiItem = DropdownItem(productToEdit.IMEI, productToEdit.IMEI)
+                    selectedIMEI = imeiItem
+                    addedIMEIs = listOf(imeiItem)
+                }
+                
+                // Pre-fill unit cost
+                unitCostText = String.format("%.2f", productToEdit.unitCost)
+            } else {
+                // Adding mode: reset all fields
+                println("[AddProductSheet] 🚀 Add Product Sheet opened - resetting all fields")
+                selectedBrand = null
+                selectedModel = null
+                selectedCapacity = null
+                selectedCarrier = null
+                selectedColor = null
+                selectedStatus = null
+                selectedStorageLocation = null
+                selectedCapacityUnit = "GB"
+                
+                selectedIMEI = null
+                addedIMEIs = emptyList()
+                
+                imeiCheckLoading = false
+                imeiCheckResult = null
+                
+                unitCostText = ""
+                
+                modelsForBrand = emptyList()
+                
+                specificationViewModel.clearError()
+                specificationViewModel.clearSuccessMessage()
+            }
             
-            // Reset text fields
-            imeiText = ""
-            unitCostText = ""
-            
-            // Clear models
-            modelsForBrand = emptyList()
-            
-            // Clear error and success messages
-            specificationViewModel.clearError()
-            specificationViewModel.clearSuccessMessage()
-            
-            // Mark fields as reset to prevent resetting again after adding items
             fieldsReset = true
         }
     }
@@ -156,10 +205,11 @@ fun AddProductSheet(
     val carriersState by specificationViewModel.carriers.collectAsState()
     val colorsState by specificationViewModel.colors.collectAsState()
     val storageLocationsState by specificationViewModel.storageLocations.collectAsState()
+    val productsState by specificationViewModel.products.collectAsState()
     
     // Log when data is fetched
-    LaunchedEffect(brandsState.size, capacitiesState.size, carriersState.size, colorsState.size, storageLocationsState.size) {
-        println("[AddProductSheet] 📊 Data fetched - Brands: ${brandsState.size}, Capacities: ${capacitiesState.size}, Carriers: ${carriersState.size}, Colors: ${colorsState.size}, StorageLocations: ${storageLocationsState.size}")
+    LaunchedEffect(brandsState.size, capacitiesState.size, carriersState.size, colorsState.size, storageLocationsState.size, productsState.size) {
+        println("[AddProductSheet] 📊 Data fetched - Brands: ${brandsState.size}, Capacities: ${capacitiesState.size}, Carriers: ${carriersState.size}, Colors: ${colorsState.size}, StorageLocations: ${storageLocationsState.size}, Products: ${productsState.size}")
     }
     
     // Convert to DropdownItem format
@@ -168,15 +218,14 @@ fun AddProductSheet(
     val carriers = carriersState.map { DropdownItem(it.id, it.carrierName) }
     val colors = colorsState.map { DropdownItem(it.id, it.colorName) }
     val storageLocations = storageLocationsState.map { DropdownItem(it.id, it.storageLocation) }
-    
-    // Status dropdown options
-    val statusOptions = listOf(
-        DropdownItem("active", "Active"),
-        DropdownItem("inactive", "Inactive")
-    )
+    // Convert products to IMEI dropdown items (using IMEI as both id and name, filter out empty IMEIs)
+    val imeis = productsState
+        .filter { it.IMEI.isNotBlank() }
+        .map { DropdownItem(it.IMEI, it.IMEI) }
+        .distinctBy { it.id }
     
     // Fetch models when brand is selected
-    LaunchedEffect(selectedBrand?.id) {
+    LaunchedEffect(selectedBrand?.id, productToEdit?.modelId) {
         val currentBrand = selectedBrand
         if (currentBrand == null) {
             println("[AddProductSheet] 🔄 Brand deselected - clearing models")
@@ -190,13 +239,23 @@ fun AddProductSheet(
                 onSuccess = { models: List<com.humblecoders.aromex_android_windows.domain.model.Model> ->
                     println("[AddProductSheet] ✅ Models fetched successfully: ${models.size} models found for brand '${currentBrand.name}'")
                     modelsForBrand = models
-                    // Reset model selection if current model doesn't belong to new brand
-                    val currentModelId = selectedModel?.id
-                    if (currentModelId != null) {
-                        val modelStillValid = models.any { it.id == currentModelId }
-                        if (!modelStillValid) {
-                            println("[AddProductSheet] ⚠️ Current model selection invalid for new brand - clearing selection")
-                            selectedModel = null
+                    
+                    // If editing and model hasn't been set yet, set it now
+                    if (productToEdit != null && selectedModel == null) {
+                        val modelToSelect = models.find { it.id == productToEdit.modelId }
+                        if (modelToSelect != null) {
+                            selectedModel = DropdownItem(modelToSelect.id, modelToSelect.modelName)
+                            println("[AddProductSheet] ✅ Set model selection for editing: ${modelToSelect.modelName}")
+                        }
+                    } else {
+                        // Reset model selection if current model doesn't belong to new brand
+                        val currentModelId = selectedModel?.id
+                        if (currentModelId != null) {
+                            val modelStillValid = models.any { it.id == currentModelId }
+                            if (!modelStillValid) {
+                                println("[AddProductSheet] ⚠️ Current model selection invalid for new brand - clearing selection")
+                                selectedModel = null
+                            }
                         }
                     }
                 },
@@ -214,11 +273,19 @@ fun AddProductSheet(
     // Root position for dropdown positioning
     var rootPosition by remember { mutableStateOf(Offset.Zero) }
     
+    // IMEI field position tracking
+    var imeiFieldPosition by remember { mutableStateOf(Offset.Zero) }
+    var imeiFieldHeight by remember { mutableStateOf(0.dp) }
+    var imeiFieldWidth by remember { mutableStateOf(0.dp) }
+    
     // Focus management - focus brand field when dialog opens
     val brandFocusRequester = remember { FocusRequester() }
     
     // Track which dropdown is expanded to ensure only one is open at a time
     var expandedDropdownId by remember { mutableStateOf<String?>(null) }
+    
+    // IMEI search query state
+    var imeiSearchQuery by remember { mutableStateOf("") }
     
     // Edit dialog states
     var showEditDialog by remember { mutableStateOf(false) }
@@ -444,41 +511,88 @@ fun AddProductSheet(
                     isLoading = isCapacityLoading,
                     onEditItem = { item -> showEditItemDialog(item.id, item.name, "capacity") }
                 )
-                // IMEI Field
-                Column(Modifier.fillMaxWidth()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "IMEI/Serial",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isDarkTheme) Color.White else MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = " *",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.error
-                        )
+                // IMEI Field with tick button
+                IMEIFieldWithCheck(
+                    label = "IMEI/Serial",
+                    required = true,
+                    selectedItem = selectedIMEI,
+                    searchQuery = imeiSearchQuery,
+                    onSearchQueryChange = { newValue ->
+                        imeiSearchQuery = newValue
+                        if (selectedIMEI != null && newValue != selectedIMEI?.name) {
+                            selectedIMEI = null
+                        }
+                        // Reset check result when IMEI changes
+                        imeiCheckResult = null
+                        handleDropdownExpansion("imei", true)
+                    },
+                    expanded = expandedDropdownId == "imei",
+                    onExpandedChange = { isExpanded ->
+                        if (isExpanded) {
+                            imeiSearchQuery = ""
+                        }
+                        handleDropdownExpansion("imei", isExpanded)
+                    },
+                    placeholder = "Enter IMEI or Serial num",
+                    isDarkTheme = isDarkTheme,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = true,
+                    isLoading = false,
+                    rootPosition = rootPosition,
+                    checkLoading = imeiCheckLoading,
+                    checkResult = imeiCheckResult,
+                    specificationViewModel = specificationViewModel,
+                    coroutineScope = coroutineScope,
+                    onPositionChanged = { position, height, width ->
+                        imeiFieldPosition = position
+                        imeiFieldHeight = height
+                        imeiFieldWidth = width
+                    },
+                    onCheckClick = {
+                        val imeiToCheck = imeiSearchQuery.trim()
+                        if (imeiToCheck.isNotBlank()) {
+                            imeiCheckLoading = true
+                            imeiCheckResult = null
+                            
+                            // First check if IMEI is already in the dropdown (addedIMEIs or existing products)
+                            val isInAddedIMEIs = addedIMEIs.any { it.id == imeiToCheck || it.name == imeiToCheck }
+                            val isInExistingIMEIs = imeis.any { it.id == imeiToCheck || it.name == imeiToCheck }
+                            
+                            if (isInAddedIMEIs || isInExistingIMEIs) {
+                                // Already in dropdown, show "already present"
+                                imeiCheckLoading = false
+                                imeiCheckResult = "present"
+                            } else {
+                                // Not in dropdown, check database
+                                coroutineScope.launch {
+                                    specificationViewModel.checkIMEIExists(imeiToCheck).fold(
+                                        onSuccess = { exists ->
+                                            imeiCheckLoading = false
+                                            if (exists) {
+                                                imeiCheckResult = "present"
+                                            } else {
+                                                imeiCheckResult = "not_present"
+                                                // Add to dropdown if not present
+                                                val newItem = DropdownItem(imeiToCheck, imeiToCheck)
+                                                if (!addedIMEIs.any { it.id == imeiToCheck }) {
+                                                    addedIMEIs = addedIMEIs + newItem
+                                                }
+                                                // Auto-select the newly added IMEI
+                                                selectedIMEI = newItem
+                                                imeiSearchQuery = imeiToCheck
+                                            }
+                                        },
+                                        onFailure = { error ->
+                                            imeiCheckLoading = false
+                                            imeiCheckResult = null
+                                            println("[AddProductSheet] ❌ Failed to check IMEI: ${error.message}")
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    OutlinedTextField(
-                        value = imeiText,
-                        onValueChange = { imeiText = it },
-                        placeholder = { Text("Enter IMEI or Serial num") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        textStyle = LocalTextStyle.current.copy(fontSize = 14.sp),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = if (isDarkTheme) MaterialTheme.colorScheme.surface else AromexColors.ForegroundWhite(),
-                            unfocusedContainerColor = if (isDarkTheme) MaterialTheme.colorScheme.surface else AromexColors.ForegroundWhite(),
-                            focusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            focusedTextColor = if (isDarkTheme) Color.White else Color.Black,
-                            unfocusedTextColor = if (isDarkTheme) Color.White else Color.Black
-                        )
-                    )
-                }
+                )
                 SearchableDropdownField(
                     items = carriers,
                     selectedItem = selectedCarrier,
@@ -597,7 +711,8 @@ fun AddProductSheet(
                             focusedTextColor = if (isDarkTheme) Color.White else Color.Black,
                                     unfocusedTextColor = if (isDarkTheme) Color.White else Color.Black,
                                     focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    cursorColor = if (isDarkTheme) Color.White else Color.Black
                                 )
                             )
                             ExposedDropdownMenu(
@@ -651,7 +766,11 @@ fun AddProductSheet(
                     Spacer(modifier = Modifier.height(6.dp))
                     OutlinedTextField(
                         value = unitCostText,
-                        onValueChange = { unitCostText = it },
+                        onValueChange = { input ->
+                            // Allow only digits and decimal point
+                            val filtered = input.filter { it.isDigit() || it == '.' }
+                            unitCostText = filtered
+                        },
                         placeholder = { Text("Enter unit cost (e.g., 299.99)") },
                     modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
@@ -663,7 +782,8 @@ fun AddProductSheet(
                             focusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             unfocusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             focusedTextColor = if (isDarkTheme) Color.White else Color.Black,
-                            unfocusedTextColor = if (isDarkTheme) Color.White else Color.Black
+                            unfocusedTextColor = if (isDarkTheme) Color.White else Color.Black,
+                            cursorColor = if (isDarkTheme) Color.White else Color.Black
                         )
                     )
                 }
@@ -717,6 +837,7 @@ fun AddProductSheet(
                     }
 
                     // Validation: Check if all required fields are filled
+                    // When editing, need selectedIMEI; when adding, need addedIMEIs
                     val isSaveEnabled = selectedBrand != null &&
                             selectedModel != null &&
                             selectedCapacity != null &&
@@ -724,7 +845,7 @@ fun AddProductSheet(
                             selectedColor != null &&
                             selectedStatus != null &&
                             selectedStorageLocation != null &&
-                            imeiText.isNotBlank() &&
+                            ((productToEdit != null && selectedIMEI != null) || (productToEdit == null && addedIMEIs.isNotEmpty())) &&
                             unitCostText.isNotBlank() &&
                             !isLoading
                     
@@ -743,8 +864,8 @@ fun AddProductSheet(
                         val carrier = carriersState.find { it.id == selectedCarrier?.id }
                         val color = colorsState.find { it.id == selectedColor?.id }
                         val storageLocation = storageLocationsState.find { it.id == selectedStorageLocation?.id }
-                        
                         val currentStatus = selectedStatus
+                        
                         if (brand != null && model != null && capacity != null && 
                             carrier != null && color != null && storageLocation != null && currentStatus != null) {
                             val unitCostValue = try {
@@ -753,24 +874,62 @@ fun AddProductSheet(
                                 0.0
                             }
                             
-                            val product = com.humblecoders.aromex_android_windows.domain.model.Product(
-                                brandId = brand.id,
-                                brandName = brand.brandName,
-                                capacityId = capacity.id,
-                                capacity = capacity.capacity,
-                                capacityUnit = selectedCapacityUnit,
-                                carrierId = carrier.id,
-                                carrierName = carrier.carrierName,
-                                colorId = color.id,
-                                colorName = color.colorName,
-                                IMEI = imeiText.trim(),
-                                modelId = model.id,
-                                modelName = model.modelName,
-                                status = currentStatus.name,
-                                storageLocationId = storageLocation.id,
-                                storageLocation = storageLocation.storageLocation,
-                                unitCost = unitCostValue
-                            )
+                            if (productToEdit != null) {
+                                // Editing mode: only update single product with selected IMEI
+                                val product = com.humblecoders.aromex_android_windows.domain.model.Product(
+                                    id = productToEdit.id,
+                                    brandId = brand.id,
+                                    brandName = brand.brandName,
+                                    capacityId = capacity.id,
+                                    capacity = capacity.capacity,
+                                    capacityUnit = selectedCapacityUnit,
+                                    carrierId = carrier.id,
+                                    carrierName = carrier.carrierName,
+                                    colorId = color.id,
+                                    colorName = color.colorName,
+                                    IMEI = selectedIMEI?.name?.trim() ?: "",
+                                    modelId = model.id,
+                                    modelName = model.modelName,
+                                    status = currentStatus.name,
+                                    storageLocationId = storageLocation.id,
+                                    storageLocation = storageLocation.storageLocation,
+                                    unitCost = unitCostValue,
+                                    soldAtPrice = productToEdit.soldAtPrice,
+                                    isSold = productToEdit.isSold,
+                                    soldAtProfit = productToEdit.soldAtProfit
+                                )
+                                // Call callback if provided
+                                onProductAdded?.invoke(product)
+                            } else {
+                                // Adding mode: create one product for each IMEI in addedIMEIs
+                                // Note: Products are NOT saved to database here - they will be saved when Confirm Payment is clicked
+                                addedIMEIs.forEach { imeiItem ->
+                                    val product = com.humblecoders.aromex_android_windows.domain.model.Product(
+                                        id = "", // New product, no ID yet
+                                        brandId = brand.id,
+                                        brandName = brand.brandName,
+                                        capacityId = capacity.id,
+                                        capacity = capacity.capacity,
+                                        capacityUnit = selectedCapacityUnit,
+                                        carrierId = carrier.id,
+                                        carrierName = carrier.carrierName,
+                                        colorId = color.id,
+                                        colorName = color.colorName,
+                                        IMEI = imeiItem.name.trim(),
+                                        modelId = model.id,
+                                        modelName = model.modelName,
+                                        status = currentStatus.name,
+                                        storageLocationId = storageLocation.id,
+                                        storageLocation = storageLocation.storageLocation,
+                                        unitCost = unitCostValue,
+                                        soldAtPrice = null, // Blank when added in purchase
+                                        isSold = false, // false in purchase
+                                        soldAtProfit = null // Blank when added in purchase
+                                    )
+                                    // Only add to local list - will be saved to database when Confirm Payment is clicked
+                                    onProductAdded?.invoke(product)
+                                }
+                            }
                             
                             // Close the sheet
                             onDismiss()
@@ -792,7 +951,15 @@ fun AddProductSheet(
                         Icon(Icons.Default.Add, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Add Product",
+                            text = if (productToEdit != null) {
+                                "Update Product"
+                            } else {
+                                if (addedIMEIs.size > 1) {
+                                    "Add ${addedIMEIs.size} Products"
+                                } else {
+                                    "Add Product"
+                                }
+                            },
                             color = if (!isSaveEnabled && isDarkTheme) Color(0xFF424242) else Color.Unspecified,
                             fontSize = 15.sp,
                             maxLines = 1,
@@ -800,6 +967,46 @@ fun AddProductSheet(
                         )
                     }
                 }
+            }
+            
+            // IMEI Dropdown - Show only IMEIs added during this session (positioned here for proper overlay)
+            // Wrap in Box with zIndex to ensure it appears above other content
+            Box(modifier = Modifier.zIndex(10000f)) {
+                SearchableDropdown(
+                    items = addedIMEIs,
+                    selectedItem = selectedIMEI,
+                    searchQuery = imeiSearchQuery,
+                    expanded = expandedDropdownId == "imei",
+                    onItemSelected = { item ->
+                        selectedIMEI = item
+                        imeiSearchQuery = item.name
+                        handleDropdownExpansion("imei", false)
+                    },
+                    onSearchQueryChange = { newValue ->
+                        imeiSearchQuery = newValue
+                        if (selectedIMEI != null && newValue != selectedIMEI?.name) {
+                            selectedIMEI = null
+                        }
+                    },
+                    onExpandedChange = { isExpanded ->
+                        if (isExpanded) {
+                            imeiSearchQuery = ""
+                        }
+                        handleDropdownExpansion("imei", isExpanded)
+                    },
+                    onAddNew = null, // IMEI can only be added via tick button, not manually
+                    fieldPosition = imeiFieldPosition,
+                    fieldHeight = imeiFieldHeight,
+                    fieldWidth = imeiFieldWidth,
+                    rootPosition = rootPosition,
+                    density = LocalDensity.current,
+                    isDarkTheme = isDarkTheme,
+                    placeholder = "Enter IMEI or Serial num",
+                    getItemDisplayName = { it.name },
+                    getItemId = { it.id },
+                    showRolePill = false,
+                    emptyStateMessage = "No IMEIs added. Type and click ✓ to add."
+                )
             }
         }
         
@@ -958,6 +1165,173 @@ private fun CapacityField(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun IMEIFieldWithCheck(
+    label: String,
+    required: Boolean,
+    selectedItem: DropdownItem?,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    placeholder: String,
+    isDarkTheme: Boolean,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    isLoading: Boolean = false,
+    rootPosition: Offset,
+    checkLoading: Boolean,
+    checkResult: String?,
+    specificationViewModel: SpecificationViewModel,
+    coroutineScope: CoroutineScope,
+    onCheckClick: () -> Unit,
+    onPositionChanged: (Offset, Dp, Dp) -> Unit
+) {
+    val density = LocalDensity.current
+    val selected = selectedItem
+    // Show empty when nothing selected (unless expanded for typing)
+    val displayValue = if (expanded) {
+        // When expanded, show searchQuery to allow typing
+        searchQuery
+    } else {
+        // When closed, show selected name if selected, otherwise empty string
+        selected?.name ?: ""
+    }
+    
+    Column(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = label,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (isDarkTheme) Color.White else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflowCompose.Ellipsis
+            )
+            if (required) {
+                Text(
+                    text = " *",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+            // Show check result status
+            checkResult?.let { result ->
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (result == "present") "✓ Already Present" else "✓ Not Present",
+                    fontSize = 12.sp,
+                    color = if (result == "present") Color(0xFF4CAF50) else Color(0xFFFF9800),
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(60.dp)
+                .onGloballyPositioned { coordinates ->
+                    onPositionChanged(
+                        coordinates.positionInRoot(),
+                        with(density) { coordinates.size.height.toDp() },
+                        with(density) { coordinates.size.width.toDp() }
+                    )
+                }
+        ) {
+            OutlinedTextField(
+                value = displayValue,
+                onValueChange = { if (enabled) onSearchQueryChange(it) },
+                enabled = enabled,
+                placeholder = {
+                    if (selected == null) {
+                        Text(
+                            text = placeholder,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflowCompose.Ellipsis
+                        )
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { focusState ->
+                        if (focusState.isFocused && !expanded) {
+                            onExpandedChange(true)
+                        }
+                    },
+                singleLine = true,
+                textStyle = LocalTextStyle.current.copy(fontSize = 14.sp),
+                shape = RoundedCornerShape(10.dp),
+                trailingIcon = {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Tick button for checking IMEI
+                        IconButton(
+                            onClick = onCheckClick,
+                            enabled = enabled && searchQuery.trim().isNotBlank() && !checkLoading
+                        ) {
+                            if (checkLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Check IMEI",
+                                    tint = if (checkResult == "present") Color(0xFF4CAF50)
+                                           else if (checkResult == "not_present") Color(0xFFFF9800)
+                                           else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        // Dropdown arrow
+                        if (isLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            IconButton(
+                                onClick = { 
+                                    if (enabled) {
+                                        // Toggle expansion state
+                                        val currentExpanded = expanded
+                                        onExpandedChange(!currentExpanded)
+                                    }
+                                },
+                                enabled = enabled
+                            ) {
+                                Icon(
+                                    imageVector = if (expanded) Icons.Default.ArrowDropUp else Icons.Default.ArrowDropDown,
+                                    contentDescription = if (expanded) "Hide" else "Show"
+                                )
+                            }
+                        }
+                    }
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = if (isDarkTheme) MaterialTheme.colorScheme.surface else AromexColors.ForegroundWhite(),
+                    unfocusedContainerColor = if (isDarkTheme) MaterialTheme.colorScheme.surface else AromexColors.ForegroundWhite(),
+                    focusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    focusedTextColor = if (isDarkTheme) Color.White else Color.Black,
+                    unfocusedTextColor = if (isDarkTheme) Color.White else Color.Black,
+                    focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            )
         }
     }
 }

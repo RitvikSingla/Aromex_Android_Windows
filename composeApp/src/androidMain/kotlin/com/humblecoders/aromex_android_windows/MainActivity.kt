@@ -12,12 +12,14 @@ import com.humblecoders.aromex_android_windows.data.firebase.FirebaseInitializer
 import com.humblecoders.aromex_android_windows.data.repository.FirestoreEntityRepository
 import com.humblecoders.aromex_android_windows.data.repository.FirestoreExpenseRepository
 import com.humblecoders.aromex_android_windows.data.repository.FirestoreFinancialRepository
+import com.humblecoders.aromex_android_windows.data.repository.FirestorePurchaseRepository
 import com.humblecoders.aromex_android_windows.data.repository.FirestoreSpecificationRepository
 import com.humblecoders.aromex_android_windows.presentation.ui.AndroidHomeScreen
 import com.humblecoders.aromex_android_windows.presentation.viewmodel.ExpenseViewModel
 import com.humblecoders.aromex_android_windows.presentation.viewmodel.HomeViewModel
 import com.humblecoders.aromex_android_windows.presentation.viewmodel.ProfilesViewModel
 import com.humblecoders.aromex_android_windows.presentation.viewmodel.PurchaseViewModel
+import com.humblecoders.aromex_android_windows.presentation.viewmodel.SalesViewModel
 import com.humblecoders.aromex_android_windows.presentation.viewmodel.SpecificationViewModel
 import com.humblecoders.aromex_android_windows.ui.theme.AromexTheme
 
@@ -44,13 +46,18 @@ class MainActivity : ComponentActivity() {
         
         // Create repositories and view models
         val financialRepository = FirestoreFinancialRepository(firestore)
+        val purchaseRepository = FirestorePurchaseRepository(firestore)
         val homeViewModel = HomeViewModel(financialRepository)
         
-        // SpecificationViewModel uses the singleton SpecificationRepository
-        val specificationViewModel = SpecificationViewModel(FirestoreSpecificationRepository)
+        // SpecificationViewModel uses the singleton SpecificationRepository and EntityRepository
+        val specificationViewModel = SpecificationViewModel(
+            FirestoreSpecificationRepository,
+            FirestoreEntityRepository
+        )
         
         // Both ViewModels use the same singleton EntityRepository
-        val purchaseViewModel = PurchaseViewModel(FirestoreEntityRepository, specificationViewModel)
+        val purchaseViewModel = PurchaseViewModel(FirestoreEntityRepository, purchaseRepository, specificationViewModel)
+        val salesViewModel = SalesViewModel(FirestoreEntityRepository, purchaseRepository, specificationViewModel)
         val profilesViewModel = ProfilesViewModel(FirestoreEntityRepository)
         
         // ExpenseViewModel uses the singleton ExpenseRepository
@@ -61,6 +68,7 @@ class MainActivity : ComponentActivity() {
                 AndroidHomeScreen(
                     viewModel = homeViewModel,
                     purchaseViewModel = purchaseViewModel,
+                    salesViewModel = salesViewModel,
                     profilesViewModel = profilesViewModel,
                     expenseViewModel = expenseViewModel
                 )

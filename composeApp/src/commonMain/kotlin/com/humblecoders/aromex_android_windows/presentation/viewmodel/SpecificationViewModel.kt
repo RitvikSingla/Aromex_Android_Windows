@@ -1,5 +1,6 @@
 package com.humblecoders.aromex_android_windows.presentation.viewmodel
 
+import com.humblecoders.aromex_android_windows.data.repository.EntityRepository
 import com.humblecoders.aromex_android_windows.data.repository.SpecificationRepository
 import com.humblecoders.aromex_android_windows.domain.model.Brand
 import com.humblecoders.aromex_android_windows.domain.model.Capacity
@@ -7,6 +8,8 @@ import com.humblecoders.aromex_android_windows.domain.model.Carrier
 import com.humblecoders.aromex_android_windows.domain.model.Color
 import com.humblecoders.aromex_android_windows.domain.model.Model
 import com.humblecoders.aromex_android_windows.domain.model.Product
+import com.humblecoders.aromex_android_windows.domain.model.ProductFilterSelections
+import com.humblecoders.aromex_android_windows.domain.model.ProductTableData
 import com.humblecoders.aromex_android_windows.domain.model.StorageLocation
 import com.humblecoders.aromex_android_windows.domain.model.UnitCost
 import kotlinx.coroutines.CoroutineScope
@@ -28,7 +31,8 @@ import kotlinx.coroutines.launch
  * Handles Brands, Capacities, Carriers, Colors, Models, StorageLocations, UnitCosts, and Products.
  */
 class SpecificationViewModel(
-    private val specificationRepository: SpecificationRepository
+    private val specificationRepository: SpecificationRepository,
+    private val entityRepository: EntityRepository? = null  // Optional, for purchase screen initialization
 ) {
     private val viewModelScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     
@@ -94,6 +98,12 @@ class SpecificationViewModel(
     private var hasFetchedStorageLocations = false
     private var hasFetchedUnitCosts = false
     private var hasFetchedModels = false
+    
+    // Flag to track purchase screen initialization
+    private var hasInitializedPurchaseScreen = false
+    
+    // Cache for products by storage location (key: "storageLocationId:showActiveOnly")
+    private val productsCache = mutableMapOf<String, List<Product>>()
     
     // Brands operations
     fun addBrand(brandName: String, onBrandCreated: ((Brand) -> Unit)? = null) {
@@ -720,6 +730,255 @@ class SpecificationViewModel(
     }
     
     /**
+     * Fetches products filtered by storage location and status from Firebase
+     * Uses repository to query Firebase directly instead of client-side filtering
+     * Caches results locally to avoid repeated fetches
+     */
+    fun fetchProductsByStorageLocation(
+        storageLocationId: String,
+        showActiveOnly: Boolean
+    ) {
+        viewModelScope.launch {
+            // Create cache key
+            val cacheKey = "$storageLocationId:$showActiveOnly"
+            
+            // Check cache first
+            val cachedProducts = productsCache[cacheKey]
+            if (cachedProducts != null) {
+                println("[SpecificationViewModel] ✅ Using cached products for $cacheKey (${cachedProducts.size} items)")
+                _products.value = cachedProducts
+                _isLoading.value = false
+                return@launch
+            }
+            
+            // Not in cache, fetch from repository
+            println("[SpecificationViewModel] 🔍 Fetching products for $cacheKey from repository")
+            _isLoading.value = true
+            _error.value = null
+            specificationRepository.fetchProductsByStorageLocation(
+                storageLocationId = storageLocationId,
+                status = if (showActiveOnly) "active" else null
+            ).fold(
+                onSuccess = { products ->
+                    // Store in cache
+                    productsCache[cacheKey] = products
+                    _products.value = products
+                    _isLoading.value = false
+                    println("[SpecificationViewModel] ✅ Fetched and cached ${products.size} products for $cacheKey")
+                },
+                onFailure = { error ->
+                    _isLoading.value = false
+                    _error.value = "Failed to fetch products: ${error.message}"
+                    println("[SpecificationViewModel] ❌ Error fetching products for $cacheKey: ${error.message}")
+                }
+            )
+        }
+    }
+    
+    /**
+     * Gets the current products from state (for use after fetching)
+     */
+    fun getFilteredProducts(): List<Product> {
+        return _products.value
+    }
+    
+    /**
+     * Clears the products list (useful when storage location changes)
+     */
+    fun clearProducts() {
+        _products.value = emptyList()
+    }
+    
+    /**
+     * Clears the products cache for a specific storage location, or all cache if storageLocationId is null
+     * Useful when products are updated and cache needs to be invalidated
+     */
+    fun clearProductsCache(storageLocationId: String? = null) {
+        if (storageLocationId == null) {
+            // Clear all cache
+            productsCache.clear()
+            println("[SpecificationViewModel] 🗑️ Cleared all products cache")
+        } else {
+            // Clear cache for specific storage location (both active and all)
+            productsCache.remove("$storageLocationId:true")
+            productsCache.remove("$storageLocationId:false")
+            println("[SpecificationViewModel] 🗑️ Cleared products cache for storageLocationId: $storageLocationId")
+        }
+    }
+    
+    /**
+     * Computes the cascading filter table data based on filter selections
+     */
+    fun computeProductTableData(
+        filteredProducts: List<Product>,
+        filterSelections: ProductFilterSelections
+    ): ProductTableData {
+        // Check for reverse filtering conditions:
+        // 1. Color selected but Brand/Model/Capacity are not
+        val isReverseFilteringByColor = filterSelections.color != null && 
+                                       filterSelections.brand == null && 
+                                       filterSelections.model == null && 
+                                       filterSelections.capacity == null
+        
+        // 2. Capacity selected but Brand/Model are not (Color may or may not be selected)
+        val isReverseFilteringByCapacity = filterSelections.capacity != null && 
+                                          filterSelections.brand == null && 
+                                          filterSelections.model == null
+        
+        // 3. Model selected but Brand is not (Capacity/Color may or may not be selected)
+        val isReverseFilteringByModel = filterSelections.model != null && 
+                                       filterSelections.brand == null
+        
+        // Step 1: Filter products by selected brand
+        val productsAfterBrand = filteredProducts.filter { 
+            filterSelections.brand == null || it.brandName == filterSelections.brand 
+        }
+        
+        // Step 2: Filter products by selected brand and model
+        val productsAfterModel = productsAfterBrand.filter { 
+            filterSelections.model == null || it.modelName == filterSelections.model 
+        }
+        
+        // Step 3: Filter products by selected brand, model and capacity
+        val productsAfterCapacity = productsAfterModel.filter {
+            filterSelections.capacity == null || 
+            "${it.capacity} ${it.capacityUnit}".trim() == filterSelections.capacity
+        }
+        
+        // Step 4: Filter products by selected brand, model, capacity and color
+        val productsAfterColor = productsAfterCapacity.filter { 
+            filterSelections.color == null || it.colorName == filterSelections.color 
+        }
+        
+        // For reverse filtering: determine which products to use for column computation
+        // Priority: Color > Capacity > Model
+        val productsForBrandColumn = when {
+            isReverseFilteringByColor -> {
+                // Filter by color first
+                filteredProducts.filter { it.colorName == filterSelections.color }
+            }
+            isReverseFilteringByCapacity -> {
+                // Filter by capacity (and color if selected)
+                filteredProducts.filter { product ->
+                    val matchesCapacity = "${product.capacity} ${product.capacityUnit}".trim() == filterSelections.capacity
+                    val matchesColor = filterSelections.color == null || product.colorName == filterSelections.color
+                    matchesCapacity && matchesColor
+                }
+            }
+            isReverseFilteringByModel -> {
+                // Filter by model (and capacity/color if selected)
+                filteredProducts.filter { product ->
+                    val matchesModel = product.modelName == filterSelections.model
+                    val matchesCapacity = filterSelections.capacity == null || 
+                                        "${product.capacity} ${product.capacityUnit}".trim() == filterSelections.capacity
+                    val matchesColor = filterSelections.color == null || product.colorName == filterSelections.color
+                    matchesModel && matchesCapacity && matchesColor
+                }
+            }
+            else -> filteredProducts
+        }
+        
+        val productsForModelColumn = when {
+            isReverseFilteringByColor -> {
+                // Filter by color first
+                filteredProducts.filter { it.colorName == filterSelections.color }
+            }
+            isReverseFilteringByCapacity -> {
+                // Filter by capacity (and color if selected)
+                filteredProducts.filter { product ->
+                    val matchesCapacity = "${product.capacity} ${product.capacityUnit}".trim() == filterSelections.capacity
+                    val matchesColor = filterSelections.color == null || product.colorName == filterSelections.color
+                    matchesCapacity && matchesColor
+                }
+            }
+            else -> productsAfterBrand
+        }
+        
+        val productsForCapacityColumn = when {
+            isReverseFilteringByColor -> {
+                // Filter by color first
+                filteredProducts.filter { it.colorName == filterSelections.color }
+            }
+            else -> productsAfterModel
+        }
+        
+        // Compute unique values for each column
+        // Brand column: 
+        // - If reverse filtering, show brands from filtered products
+        // - Otherwise, show all brands from all products
+        val brandColumn = productsForBrandColumn
+            .map { it.brandName }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sorted()
+        
+        // Model column: 
+        // - If reverse filtering, show models from filtered products
+        // - Otherwise, show all models from products that match brand filter (or all if no brand selected)
+        val modelColumn = productsForModelColumn
+            .map { it.modelName }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sorted()
+        
+        // Capacity column: 
+        // - If reverse filtering by color, show capacities from products with that color
+        // - Otherwise, show all capacities from products that match brand+model filter (or all if no filters selected)
+        val capacityColumn = productsForCapacityColumn
+            .map { "${it.capacity} ${it.capacityUnit}".trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sorted()
+        
+        // Color column: show all colors from products that match brand+model+capacity filter (or all if no filters selected)
+        val colorColumn = productsAfterCapacity
+            .map { it.colorName }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sorted()
+        
+        // Device/Price/Status columns - unique per device (IMEI + Carrier)
+        val deviceRows = productsAfterColor
+            .filter { it.IMEI.isNotBlank() || it.carrierName.isNotBlank() }
+            .groupBy { "${it.IMEI} ${it.carrierName}".trim() }
+            .map { (deviceLabel, productsForDevice) ->
+                val p = productsForDevice.first()
+                com.humblecoders.aromex_android_windows.domain.model.DeviceRow(
+                    deviceLabel = deviceLabel,
+                    priceLabel = if (p.unitCost > 0.0) "$${String.format("%.0f", p.unitCost)}" else "",
+                    status = p.status
+                )
+            }
+            .sortedBy { it.deviceLabel }
+        
+        val deviceColumn = deviceRows.map { it.deviceLabel }
+        val priceColumn = deviceRows.map { it.priceLabel }
+        val statusColumn = deviceRows.map { it.status }
+        
+        // Maximum number of rows to render so all columns stay aligned
+        val maxRows = listOf(
+            brandColumn.size,
+            modelColumn.size,
+            capacityColumn.size,
+            colorColumn.size,
+            deviceColumn.size,
+            priceColumn.size,
+            statusColumn.size
+        ).maxOrNull() ?: 0
+        
+        return ProductTableData(
+            brandColumn = brandColumn,
+            modelColumn = modelColumn,
+            capacityColumn = capacityColumn,
+            colorColumn = colorColumn,
+            deviceColumn = deviceColumn,
+            priceColumn = priceColumn,
+            statusColumn = statusColumn,
+            maxRows = maxRows
+        )
+    }
+    
+    /**
      * Helper data class to represent a collection fetch configuration (Improvement #1)
      */
     private data class CollectionFetchConfig<T>(
@@ -918,6 +1177,28 @@ class SpecificationViewModel(
     }
     
     /**
+     * Initializes purchase screen data (entities and specifications).
+     * Safe to call multiple times - only initializes once.
+     * This should be called when the Purchase screen is opened.
+     */
+    fun initializePurchaseScreenData() {
+        if (hasInitializedPurchaseScreen) {
+            println("[SpecificationViewModel] ⏭️ Purchase screen already initialized, skipping")
+            return
+        }
+        
+        hasInitializedPurchaseScreen = true
+        
+        // Start listening to entities if repository is provided
+        entityRepository?.startListening()
+        
+        // Fetch all specifications
+        fetchAllSpecifications()
+        
+        println("[SpecificationViewModel] ✅ Purchase screen data initialized")
+    }
+    
+    /**
      * Fetch models for a specific brand.
      * Should be called when a brand is selected.
      */
@@ -1060,6 +1341,20 @@ class SpecificationViewModel(
         }
     }
     
+    /**
+     * Check if an IMEI exists in the database.
+     * Returns true if IMEI is found, false otherwise.
+     */
+    suspend fun checkIMEIExists(imei: String): Result<Boolean> {
+        return if (imei.isBlank()) {
+            Result.success(false)
+        } else {
+            specificationRepository.queryProductsByIMEI(imei).map { products ->
+                products.isNotEmpty()
+            }
+        }
+    }
+    
     // Helper functions
     fun clearError() {
         _error.value = null
@@ -1068,6 +1363,4 @@ class SpecificationViewModel(
     fun clearSuccessMessage() {
         _successMessage.value = null
     }
-    
 }
-
