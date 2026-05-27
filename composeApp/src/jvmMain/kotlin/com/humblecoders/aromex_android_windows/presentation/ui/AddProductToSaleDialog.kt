@@ -1,5 +1,11 @@
 package com.humblecoders.aromex_android_windows.presentation.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -35,8 +41,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.humblecoders.aromex_android_windows.domain.model.Product
 import com.humblecoders.aromex_android_windows.domain.model.ProductFilterSelections
+import com.humblecoders.aromex_android_windows.domain.model.ProductPricing
 import com.humblecoders.aromex_android_windows.domain.model.ProductTableData
 import com.humblecoders.aromex_android_windows.domain.model.StorageLocation
+import com.humblecoders.aromex_android_windows.presentation.viewmodel.SalesViewModel
 import com.humblecoders.aromex_android_windows.presentation.viewmodel.SpecificationViewModel
 import com.humblecoders.aromex_android_windows.ui.theme.AromexColors
 import androidx.compose.runtime.collectAsState
@@ -52,10 +60,20 @@ data class StorageLocationDropdownItem(
 fun AddProductToSaleCard(
     showCard: Boolean,
     onDismiss: () -> Unit,
-    onNext: (StorageLocation, List<Product>) -> Unit,
+    onAddProducts: (List<ProductPricing>) -> Unit,
     specificationViewModel: SpecificationViewModel,
+    salesViewModel: SalesViewModel,
     isDarkTheme: Boolean = false
 ) {
+    // Step navigation: 0 = Product selection, 1 = Set selling prices
+    var currentStep by remember { mutableStateOf(0) }
+
+    // Reset step when dialog closes
+    LaunchedEffect(showCard) {
+        if (!showCard) {
+            currentStep = 0
+        }
+    }
     // Fetch storage locations when dialog opens
     LaunchedEffect(Unit) {
         specificationViewModel.fetchStorageLocations()
@@ -81,7 +99,8 @@ fun AddProductToSaleCard(
     // Reset all fields when dialog is closed
     LaunchedEffect(showCard) {
         if (!showCard) {
-            // Dialog is closing, reset all fields
+            // Dialog is closing, reset all fields and pricing state
+            salesViewModel.resetPricingState()
             selectedStorageLocation = null
             storageLocationSearchQuery = ""
             storageLocationExpanded = false
@@ -236,14 +255,37 @@ fun AddProductToSaleCard(
                             .fillMaxSize()
                             .padding(24.dp)
                     ) {
-                        // Scrollable content area
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(20.dp)
-                        ) {
-                            // Header
+                        // Content area with slide transitions
+                        AnimatedContent(
+                            targetState = currentStep,
+                            modifier = Modifier.weight(1f),
+                            transitionSpec = {
+                                val direction = if (targetState > initialState) 1 else -1
+                                (slideInHorizontally(
+                                    animationSpec = tween(300),
+                                    initialOffsetX = { it * direction }
+                                ) + fadeIn(animationSpec = tween(300))) togetherWith
+                                        (slideOutHorizontally(
+                                            animationSpec = tween(300),
+                                            targetOffsetX = { -it * direction }
+                                        ) + fadeOut(animationSpec = tween(300)))
+                            },
+                            label = "addProductSteps"
+                        ) { step ->
+                            when (step) {
+                                0 -> {
+                                    // Step 1: Product selection - scrollable content + fixed buttons at bottom
+                                    Column(
+                                        modifier = Modifier.fillMaxSize(),
+                                        verticalArrangement = Arrangement.spacedBy(0.dp)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .verticalScroll(rememberScrollState()),
+                                            verticalArrangement = Arrangement.spacedBy(20.dp)
+                                        ) {
+                            // Header placeholder - we use the card header above
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -395,46 +437,48 @@ fun AddProductToSaleCard(
                                         ) {
                                         // Table Header
                                         Row(
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(bottom = 8.dp),
                                             horizontalArrangement = Arrangement.Start,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
                                                 text = "Brand",
-                                                modifier = Modifier.weight(1f),
-                                                    fontSize = 12.sp,
+                                                modifier = Modifier.weight(1f).widthIn(min = 32.dp),
+                                                fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFF666666)
+                                                color = Color(0xFF666666)
                                             )
                                             Text(
                                                 text = "Model",
-                                                modifier = Modifier.weight(1f),
-                                                    fontSize = 12.sp,
+                                                modifier = Modifier.weight(1f).widthIn(min = 40.dp),
+                                                fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFF666666)
+                                                color = Color(0xFF666666)
                                             )
                                             Text(
                                                 text = "Capacity",
-                                                modifier = Modifier.weight(1f),
-                                                    fontSize = 12.sp,
+                                                modifier = Modifier.weight(1f).widthIn(min = 40.dp),
+                                                fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFF666666)
+                                                color = Color(0xFF666666)
                                             )
                                             Text(
                                                 text = "Color",
-                                                modifier = Modifier.weight(1f),
-                                                    fontSize = 12.sp,
+                                                modifier = Modifier.weight(1f).widthIn(min = 32.dp),
+                                                fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFF666666)
+                                                color = Color(0xFF666666)
                                             )
                                             Text(
                                                 text = "Device (IMEI/Carrier)",
-                                                    modifier = Modifier.weight(1.8f),
-                                                    fontSize = 12.sp,
+                                                modifier = Modifier.weight(1.8f).widthIn(min = 64.dp),
+                                                fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFF666666)
-                                                )
-                                            }
+                                                color = Color(0xFF666666)
+                                            )
+                                        }
 
                                             Spacer(modifier = Modifier.height(12.dp))
                                         
@@ -448,8 +492,8 @@ fun AddProductToSaleCard(
                                             )
                                         } else {
                                             LazyColumn(
-                                                modifier = Modifier.heightIn(max = 400.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                modifier = Modifier.height(400.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
                                                 items(maxRows) { index ->
                                                     val brand = brandColumn.getOrNull(index)
@@ -817,62 +861,85 @@ fun AddProductToSaleCard(
                                 }
                             }
                         }
-                        
-                        // Action Buttons - Fixed at bottom
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 20.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedButton(
-                                onClick = onDismiss,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .pointerHoverIcon(PointerIcon.Hand),
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f))
-                            ) {
-                                Text(
-                                    text = "Cancel",
-                                    color = Color.Black,
-                                    fontSize = 15.sp
-                                )
-                            }
-                            
-                            Button(
-                                onClick = {
-                                    val selected = storageLocationsState.find { it.id == selectedStorageLocation?.id }
-                                    if (selected != null && allSelectedProducts.isNotEmpty()) {
-                                        // Pass all selected products from all storage locations
-                                        onNext(selected, allSelectedProducts)
+                                
+                                        Spacer(modifier = Modifier.height(16.dp))
+                                        
+                                        // Action Buttons - Fixed at bottom (outside scroll)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = onDismiss,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(48.dp)
+                                                    .pointerHoverIcon(PointerIcon.Hand),
+                                                shape = RoundedCornerShape(8.dp),
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f))
+                                            ) {
+                                                Text(
+                                                    text = "Cancel",
+                                                    color = Color.Black,
+                                                    fontSize = 15.sp
+                                                )
+                                            }
+                                            
+                                            Button(
+                                                onClick = {
+                                                    if (selectedStorageLocation != null && allSelectedProducts.isNotEmpty()) {
+                                                        storageLocationExpanded = false
+                                                        currentStep = 1
+                                                    }
+                                                },
+                                                enabled = selectedStorageLocation != null && allSelectedProducts.isNotEmpty(),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(48.dp)
+                                                    .pointerHoverIcon(PointerIcon.Hand),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = Color(0xFF2196F3),
+                                                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant
+                                                ),
+                                                shape = RoundedCornerShape(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Next",
+                                                    color = Color.White,
+                                                    fontSize = 15.sp,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            }
+                                        }
                                     }
-                                },
-                                enabled = selectedStorageLocation != null && allSelectedProducts.isNotEmpty(),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .pointerHoverIcon(PointerIcon.Hand),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFF2196F3),
-                                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant
-                                ),
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text(
-                                    text = "Next",
-                                    color = Color.White,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
+                                }
+                                1 -> {
+                                    // Step 2: Set selling prices
+                                    val selectedStorage = storageLocationsState.find { it.id == selectedStorageLocation?.id }
+                                    if (selectedStorage != null) {
+                                        SetSellingPricesContent(
+                                            storageLocation = selectedStorage,
+                                            selectedProducts = allSelectedProducts,
+                                            salesViewModel = salesViewModel,
+                                            onAddProducts = { productPricings ->
+                                                salesViewModel.resetPricingState()
+                                                onAddProducts(productPricings)
+                                            },
+                                            onPrevious = { currentStep = 0 },
+                                            isDarkTheme = isDarkTheme
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
                 
-                // Dropdown positioned outside the Column to avoid layout constraints
+                // Dropdown positioned outside the Column to avoid layout constraints (only show on step 0)
+                if (currentStep == 0) {
                 SearchableDropdown(
                     items = storageLocations,
                     selectedItem = selectedStorageLocation,
@@ -903,6 +970,7 @@ fun AddProductToSaleCard(
                     getItemType = null,
                     showRolePill = false
                 )
+                }
             }
         }
     }

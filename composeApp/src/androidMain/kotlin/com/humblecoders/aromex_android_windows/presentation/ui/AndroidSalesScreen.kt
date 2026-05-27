@@ -2,6 +2,7 @@ package com.humblecoders.aromex_android_windows.presentation.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -30,6 +31,8 @@ import com.humblecoders.aromex_android_windows.domain.model.EntityType
 import androidx.compose.runtime.collectAsState
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.focus.FocusState
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -39,6 +42,8 @@ import androidx.compose.runtime.saveable.Saver
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.material.icons.Icons
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -98,7 +103,10 @@ fun AndroidSalesScreen(
     
     // Customer dropdown state
     var customerExpanded by rememberSaveable { mutableStateOf(false) }
+    var customerSearchQuery by rememberSaveable { mutableStateOf("") }
     var selectedCustomer by rememberSaveable { mutableStateOf<Entity?>(null) }
+    var isTyping by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     
     // Get entities from viewmodel (using shared EntityRepository)
     val entities by viewModel.entities.collectAsState()
@@ -133,6 +141,7 @@ fun AndroidSalesScreen(
             val newEntity = entities.find { it.name == entityName && it.type == entityType }
             if (newEntity != null) {
                 selectedCustomer = newEntity
+                customerSearchQuery = newEntity.name
                 pendingEntitySelection = null
             }
         }
@@ -345,39 +354,161 @@ fun AndroidSalesScreen(
                             )
                         }
 
-                        // Customer Section
-                        SearchableDropdownField(
-                            items = entities,
-                            selectedItem = selectedCustomer,
-                            onItemSelected = { entity ->
-                                selectedCustomer = entity
-                            },
-                            onAddNew = { searchQuery, selectItem ->
-                                addEntityInitialName = searchQuery
-                                addEntityInitialType = EntityType.CUSTOMER
-                                showAddEntityDialog = true
-                                customerExpanded = false
-                                // Note: Entity selection happens after dialog saves
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            rootPosition = rootPosition,
-                            isDarkTheme = isDarkTheme,
-                            typeFilter = EntityType.CUSTOMER,
-                            placeholder = "Search customer...",
-                            label = "Customer",
-                            helperText = "Select a customer for this sale",
-                            required = true,
-                            getItemDisplayName = { it.name },
-                            getItemId = { it.id },
-                            getItemType = { it.type },
-                            showRolePill = true,
-                            externalExpanded = customerExpanded,
-                            onExpandedChange = { expanded ->
-                                customerExpanded = expanded
-                            },
-                            onSearchQueryChange = { },
-                            enabled = true
-                        )
+                        // Customer Section - field only; dropdown rendered outside scroll at Box level
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "Customer",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isDarkTheme) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = " *",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            val selected = selectedCustomer
+                            val displayValue = if (selected != null && !customerExpanded) {
+                                selected.name
+                            } else {
+                                customerSearchQuery
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .onGloballyPositioned { coordinates ->
+                                        if (!isTyping || customerExpanded) {
+                                            customerFieldPosition = coordinates.positionInRoot()
+                                            customerFieldHeight = with(density) { coordinates.size.height.toDp() }
+                                            customerFieldWidth = with(density) { coordinates.size.width.toDp() }
+                                        }
+                                    }
+                            ) {
+                                OutlinedTextField(
+                                    value = displayValue,
+                                    onValueChange = { newValue: String ->
+                                        isTyping = true
+                                        customerSearchQuery = newValue
+                                        if (selected != null && newValue != selected.name) {
+                                            selectedCustomer = null
+                                        }
+                                        customerExpanded = true
+                                        scope.launch {
+                                            delay(300)
+                                            isTyping = false
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .onFocusChanged { focusState: FocusState ->
+                                            if (focusState.isFocused && !customerExpanded) {
+                                                customerExpanded = true
+                                            }
+                                        },
+                                    placeholder = {
+                                        if (selected == null) {
+                                            Text(
+                                                text = "Search customer...",
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                fontSize = 14.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    },
+                                    singleLine = true,
+                                    textStyle = LocalTextStyle.current.copy(fontSize = 14.sp),
+                                    shape = RoundedCornerShape(10.dp),
+                                    trailingIcon = {
+                                        IconButton(
+                                            onClick = { customerExpanded = !customerExpanded }
+                                        ) {
+                                            Icon(
+                                                imageVector = if (customerExpanded) Icons.Default.ArrowDropUp else Icons.Default.ArrowDropDown,
+                                                contentDescription = if (customerExpanded) "Hide" else "Show"
+                                            )
+                                        }
+                                    },
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                                        focusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unfocusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        focusedTextColor = if (isDarkTheme) Color.White else Color.Black,
+                                        unfocusedTextColor = if (isDarkTheme) Color.White else Color.Black,
+                                        cursorColor = if (isDarkTheme) Color.White else Color.Black
+                                    )
+                                )
+                                if (selected != null) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .align(Alignment.CenterStart)
+                                            .padding(start = 16.dp, end = 48.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = when (selected.type) {
+                                                EntityType.CUSTOMER -> Color(0xFF2196F3).copy(alpha = 0.2f)
+                                                EntityType.SUPPLIER -> Color(0xFF4CAF50).copy(alpha = 0.2f)
+                                                EntityType.MIDDLEMAN -> Color(0xFFFF9800).copy(alpha = 0.2f)
+                                            },
+                                            modifier = Modifier
+                                                .width(85.dp)
+                                                .height(24.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.fillMaxSize(),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = when (selected.type) {
+                                                        EntityType.CUSTOMER -> "Customer"
+                                                        EntityType.SUPPLIER -> "Supplier"
+                                                        EntityType.MIDDLEMAN -> "Middleman"
+                                                    },
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = when (selected.type) {
+                                                        EntityType.CUSTOMER -> Color(0xFF1976D2)
+                                                        EntityType.SUPPLIER -> Color(0xFF388E3C)
+                                                        EntityType.MIDDLEMAN -> Color(0xFFF57C00)
+                                                    },
+                                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = selected.name,
+                                            fontSize = 14.sp,
+                                            color = if (isDarkTheme) Color.White else Color.Black,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Select a customer for this sale",
+                                fontSize = 12.sp,
+                                color = if (isDarkTheme) Color(0xFFB0B0B0) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 4.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -513,6 +644,44 @@ fun AndroidSalesScreen(
             }
         }
         
+        // Customer Dropdown - Outside the scroll so it can overflow and show entries (same as Windows)
+        SearchableDropdown(
+            items = entities,
+            selectedItem = selectedCustomer,
+            searchQuery = customerSearchQuery,
+            expanded = customerExpanded,
+            onItemSelected = { entity ->
+                selectedCustomer = entity
+                customerSearchQuery = entity.name
+                customerExpanded = false
+            },
+            onSearchQueryChange = { newValue ->
+                customerSearchQuery = newValue
+                if (selectedCustomer != null && newValue != selectedCustomer?.name) {
+                    selectedCustomer = null
+                }
+            },
+            onExpandedChange = { customerExpanded = it },
+            onAddNew = { searchQuery, _ ->
+                addEntityInitialName = searchQuery
+                addEntityInitialType = EntityType.CUSTOMER
+                showAddEntityDialog = true
+                customerExpanded = false
+            },
+            fieldPosition = customerFieldPosition,
+            fieldHeight = customerFieldHeight,
+            fieldWidth = customerFieldWidth,
+            rootPosition = rootPosition,
+            density = density,
+            isDarkTheme = isDarkTheme,
+            typeFilter = EntityType.CUSTOMER,
+            placeholder = "Search customer...",
+            getItemDisplayName = { it.name },
+            getItemId = { it.id },
+            getItemType = { it.type },
+            showRolePill = true
+        )
+        
         // Add Entity Dialog
         if (showAddEntityDialog) {
             AddEntitySheet(
@@ -535,15 +704,20 @@ fun AndroidSalesScreen(
             )
         }
         
-        // Add Product to Sale Sheet
+        // Add Product to Sale Sheet (same flow as Windows: step 0 = Storage+Devices, step 1 = Set prices)
         if (showAddProductToSaleSheet) {
             AddProductToSaleSheet(
-                onDismiss = { showAddProductToSaleSheet = false },
-                onNext = { storageLocation ->
-                    // TODO: Navigate to next step with selected storage location
+                onDismiss = {
+                    viewModel.resetPricingState()
                     showAddProductToSaleSheet = false
                 },
-                specificationViewModel = viewModel.specificationViewModel
+                onAddProducts = { productPricings ->
+                    // TODO: Add products to sale with pricing
+                    showAddProductToSaleSheet = false
+                },
+                specificationViewModel = viewModel.specificationViewModel,
+                salesViewModel = viewModel,
+                isDarkTheme = isDarkTheme
             )
         }
     }

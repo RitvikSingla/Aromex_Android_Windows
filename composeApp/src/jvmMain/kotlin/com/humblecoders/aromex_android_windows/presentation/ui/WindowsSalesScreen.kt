@@ -96,11 +96,8 @@ fun WindowsSalesScreen(
     var addEntityInitialName by remember { mutableStateOf("") }
     var addEntityInitialType by remember { mutableStateOf<EntityType?>(null) }
     
-    // Add Product to Sale Dialog state
+    // Add Product to Sale Dialog state (now handles both steps internally with slide transitions)
     var showAddProductToSaleDialog by remember { mutableStateOf(false) }
-    var showSetPricesDialog by remember { mutableStateOf(false) }
-    var selectedStorageLocationForPricing by remember { mutableStateOf<StorageLocation?>(null) }
-    var selectedProductsForPricing by remember { mutableStateOf<List<Product>>(emptyList()) }
     
     // Track newly created entity to auto-select it
     var pendingEntitySelection by remember { mutableStateOf<Pair<String, EntityType>?>(null) }
@@ -747,46 +744,18 @@ fun WindowsSalesScreen(
             )
         }
         
-        // Add Product to Sale Card
+        // Add Product to Sale Card (includes step 1: product selection, step 2: set prices - same card with slide transitions)
         AddProductToSaleCard(
             showCard = showAddProductToSaleDialog,
             onDismiss = { showAddProductToSaleDialog = false },
-            onNext = { storageLocation, products ->
-                selectedStorageLocationForPricing = storageLocation
-                selectedProductsForPricing = products
+            onAddProducts = { productPricings ->
+                // TODO: Add products to sale with pricing
                 showAddProductToSaleDialog = false
-                showSetPricesDialog = true
             },
             specificationViewModel = viewModel.specificationViewModel,
+            salesViewModel = viewModel,
             isDarkTheme = isDarkTheme
         )
-        
-        // Set Selling Prices Card
-        if (selectedStorageLocationForPricing != null) {
-            SetSellingPricesCard(
-                showCard = showSetPricesDialog,
-                onDismiss = { 
-                    showSetPricesDialog = false
-                    selectedStorageLocationForPricing = null
-                    selectedProductsForPricing = emptyList()
-                    viewModel.resetPricingState()
-                },
-                onPrevious = {
-                    showSetPricesDialog = false
-                    showAddProductToSaleDialog = true
-                },
-                onAddProducts = { productPricings ->
-                    // TODO: Add products to sale with pricing
-                    showSetPricesDialog = false
-                    selectedStorageLocationForPricing = null
-                    selectedProductsForPricing = emptyList()
-                },
-                storageLocation = selectedStorageLocationForPricing!!,
-                selectedProducts = selectedProductsForPricing,
-                salesViewModel = viewModel,
-                isDarkTheme = isDarkTheme
-            )
-        }
     }
 }
 
